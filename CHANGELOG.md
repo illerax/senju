@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.4](https://github.com/illerax/senju/compare/v0.3.3...v0.3.4) (2026-12-04)
+
+
+### Features
+
+* show the branch in the status bar, with where it forked and its commits ([#63](https://github.com/illerax/senju/issues/63)) ([73fb783](https://github.com/illerax/senju/commit/73fb783ff8b5941173d679f91ccacb54958e461d))
+
 ## [0.3.3](https://github.com/illerax/senju/compare/v0.3.2...v0.3.3) (2026-11-26)
 
 
