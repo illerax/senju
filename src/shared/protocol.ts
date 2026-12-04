@@ -2,6 +2,7 @@
 // newline-delimited JSON.
 
 import type { AppState, UiState } from './types';
+import type { GitDetails } from './git';
 import type { UsageDetails } from './usage';
 import type { ViewerContent } from './viewer';
 
@@ -79,6 +80,8 @@ export type ClientMessage =
   | { type: 'peek'; terminalIds: string[]; lines: number }
   /** Asks for the usage window of an agent: what fills its context and what it used. */
   | { type: 'usage'; terminalId: string }
+  /** Asks for the branch window of a terminal's folder: where its branch forked, its commits. */
+  | { type: 'git'; terminalId: string }
   /**
    * From the `senju` command or its MCP server in a terminal: shows a file, or
    * content without one, in a viewer next to that terminal. Answered with
@@ -100,6 +103,8 @@ export type DaemonMessage =
   | { type: 'peek'; screens: Record<string, string[]> }
   /** The usage window of an agent, or null when its sessions can't be read. */
   | { type: 'usage'; terminalId: string; details: UsageDetails | null }
+  /** The branch window of a terminal's folder, or null outside a repository. */
+  | { type: 'git'; terminalId: string; details: GitDetails | null }
   /** The viewer shown; `updated` when it was one already open, wherever the user moved it. */
   | { type: 'shown'; viewerId: string; updated?: boolean }
   /** A viewer's file; no content when it has not changed since `known`. */

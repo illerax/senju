@@ -10,6 +10,8 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 
 const electron = createRequire(import.meta.url)('electron');
+// The daemon refuses a `show` of another protocol version; read it from the sources so it never goes stale.
+const PROTOCOL = Number(/PROTOCOL_VERSION = (\d+)/.exec(fs.readFileSync(path.join(import.meta.dirname, '../src/shared/protocol.ts'), 'utf8'))[1]);
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'senju-share-'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -32,6 +34,21 @@ const env = { ...process.env, SENJU_HOME: home, XDG_RUNTIME_DIR: home, ELECTRON_
 const logFd = fs.openSync(path.join(home, 'daemon.log'), 'a');
 const daemon = spawn(electron, ['dist/daemon.js'], { env, stdio: ['ignore', logFd, logFd] });
 
+/** Ends a run that failed or hung: stops the daemon, unmounts the share and removes the test folder. */
+function stop() {
+  daemon.kill();
+  spawn('fusermount3', ['-u', '-z', mnt], { stdio: 'inherit' }).once('exit', () => {
+    share.kill();
+    fs.rmSync(home, { recursive: true, force: true });
+    process.exit(process.exitCode || 1);
+  });
+}
+// The whole run takes about a minute; a hang fails instead of waiting forever.
+setTimeout(() => {
+  console.log('FAIL the test did not finish in 3 minutes');
+  stop();
+}, 180_000).unref();
+
 let socket;
 for (let i = 0; i < 100 && !socket; i++) {
   await sleep(100);
@@ -50,11 +67,17 @@ socket.on('data', (chunk) => {
     const msg = JSON.parse(buf.slice(0, i));
     buf = buf.slice(i + 1);
     if (msg.type === 'state') state = msg.state;
+    // An error would leave the test waiting for an answer forever.
+    if (msg.type === 'error') {
+      console.log(`FAIL the daemon answered with an error: ${msg.message}`);
+      process.exitCode = 1;
+      stop();
+    }
     for (const l of listeners) l(msg);
   }
 });
 const send = (msg) => socket.write(`${JSON.stringify(msg)}\n`);
-send({ type: 'hello', protocol: 4 });
+send({ type: 'hello', protocol: PROTOCOL });
 send({ type: 'action', action: { type: 'createGroup', name: 'share', cwd: home } });
 while (!state?.groups.length) await sleep(50);
 const rootPane = state.groups[0].workspaces[0].root;
@@ -102,7 +125,7 @@ const prober = (async () => {
 
 // A viewer of a file on the share, read as often as windows read it, more than once at a time.
 // The share holds no files, so an answer says the file does not exist.
-send({ type: 'show', protocol: 4, terminalId: probe, file: path.join(project, 'report.md') });
+send({ type: 'show', protocol: PROTOCOL, terminalId: probe, file: path.join(project, 'report.md') });
 while (!Object.keys(state.viewers ?? {}).length) await sleep(50);
 const viewer = Object.keys(state.viewers)[0];
 const viewerReads = [];

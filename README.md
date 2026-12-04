@@ -37,6 +37,7 @@ Close the window, crash it, update it or reboot the computer: the layout, the ta
 - When an agent you are not looking at needs you (it asks for permission, has a question, finished or failed), Senju shows a system notification; click it to go to that agent. The window title and the app icon (macOS dock, Linux launchers that support it) count the agents waiting for you until you look at them. Turn them off, or pick which of these to be notified about, in **Settings → Notifications**.
 - Waiting agents form a queue: Ctrl+Shift+J (Cmd+J) goes to the one that has waited longest, and pressing it again walks on to the next. The status bar shows how many wait and the longest wait (`3 waiting · longest 12m`; click it to go there).
 - **How full each agent's context is** shows on its tab (`42%`; amber from 60%, red from 85%) and on its card in **All agents**. Click it, press Ctrl+Shift+K (Cmd+Shift+K), or pick **Context and Tokens…** in the terminal's menu to see [what fills the context and what the agent used](#context-and-tokens).
+- **The branch** of the focused tab's folder shows in the status bar, with the commits to push and pull (`feat/x ↑2 ↓1`) and how many files have uncommitted changes (`●3`); in a linked worktree its tooltip names the worktree. Click it to see [where the branch forked and what it holds](#branches).
 - **All agents** (Ctrl+Shift+A, Cmd+Shift+A on macOS, the grid button at the top of the sidebar, or the agent count in the status bar) shows every agent as a card with its status, what it is doing, [what it runs with](#context-and-tokens), how full its context is and the last lines of its screen, live, the ones waiting for you first. Click a card or press Enter on it to go to that agent; arrows move between cards and Esc closes the overview.
 
 **See what your agents made**
@@ -220,6 +221,17 @@ Senju reads the session files Claude Code and Codex write — the same ones they
 - **By message**: each of your messages with its requests and tokens.
 
 Senju shows tokens, not money: the agents' formats don't record prices, and a subscription is not billed per token. Session files are read where the agents keep them and only as they grow; nothing leaves the machine. Other agents show no usage yet; a recipe can add it when the agent records its tokens in a format Senju reads (`usage` below).
+
+### Branches
+
+When the focused tab's folder (the agent's, or the shell's after a `cd`) is in a git repository, the status bar shows its branch, or the commit of a detached HEAD. Clicking it opens the branch window:
+
+- **Forked from**: the base branch (origin's default branch, else `origin/main`, `origin/master`, `main` or `master`) and the commit where this branch left it, with how many commits each side has made since.
+- **Upstream**: what is still to push and to pull, or that the branch has not been pushed.
+- **Changed since fork**: files, lines added and removed between the fork point and the working tree, uncommitted edits included; and the uncommitted changes: staged, modified, untracked and conflicting files.
+- **The commit graph** from the branch's tip and the base's down to the fork point, with the branch's own commits in amber, merges in lanes of their own, branch and tag names, and uncommitted changes as a dashed commit on top.
+
+Senju runs `git` for this in the background, only for the tabs in view, every few seconds, without taking git's optional locks, so it never gets in the way of an agent's own git commands. Without git in `PATH`, or outside a repository, nothing shows. A folder on a share that stops answering is left alone for a minute at a time.
 
 ### Themes and fonts
 

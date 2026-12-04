@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { _electron } from 'playwright-core';
 
 const out = path.resolve(process.argv[2] ?? 'ui-smoke');
@@ -478,6 +479,39 @@ await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows().find
 await sleep(1000);
 st = await state();
 report('closing a window hands its groups on', st.windows.length === 1 && app.windows().length === 1 && (await groupNames(page)).join() === 'scratch,senju');
+
+// The status bar shows the branch of the focused tab's folder; clicking it
+// opens where the branch forked and its commits.
+const repo = path.join(home, 'repo');
+fs.mkdirSync(repo);
+const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=Demo', '-c', 'user.email=demo@example.com', ...args], { stdio: 'ignore' });
+git('init', '-q', '-b', 'main');
+for (const name of ['Initial commit', 'Add the parser']) git('commit', '-q', '--allow-empty', '-m', name);
+git('checkout', '-q', '-b', 'feat/graph');
+for (const name of ['Lay out the graph', 'Draw lanes']) git('commit', '-q', '--allow-empty', '-m', name);
+git('checkout', '-q', 'main');
+git('commit', '-q', '--allow-empty', '-m', 'Fix the build');
+git('checkout', '-q', 'feat/graph');
+fs.writeFileSync(path.join(repo, 'notes.txt'), 'draft\n');
+await page.keyboard.press('Control+Shift+T');
+await sleep(800);
+await page.keyboard.type(`cd ${repo}\n`);
+const branchItem = page.locator('#statusbar .status-git');
+await branchItem.waitFor({ timeout: 10000 }).catch(() => {});
+const branchText = (await branchItem.count()) ? await branchItem.innerText() : '';
+report('the status bar shows the branch', branchText.includes('feat/graph') && branchText.includes('●1'));
+if (branchText) {
+  await branchItem.click();
+  await page.waitForSelector('.dialog.git .git-row', { timeout: 10000 }).catch(() => {});
+  const dialogText = await page.locator('.dialog.git').innerText().catch(() => '');
+  report('the branch window shows the fork point and both sides', dialogText.includes('fork point') && dialogText.includes('2 commits on this branch') && dialogText.includes('1 commit on main'));
+  // Uncommitted changes, two commits of the branch, one of main, the fork point.
+  report('the branch window lists the commits down to the fork point', (await page.locator('.dialog.git .git-row').count()) === 5);
+  await shot('2n-branch.png');
+  await page.keyboard.press('Escape');
+  await sleep(300);
+}
+await page.keyboard.type('cd\n');
 
 // Stop everything, as a reboot would, and start again.
 await stopAll(app, page);

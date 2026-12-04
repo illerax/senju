@@ -26,12 +26,16 @@ import { MAX_VIEWER_BYTES, type ViewerContent } from '../shared/viewer';
 import { UsageTracker } from './usage';
 import { agentProfile } from './agent-profile';
 import { addTokens, type AgentProfile, type AgentSessionFile, type AgentUsage, type UsageDetails } from '../shared/usage';
-import { tabIds } from '../shared/layout';
+import { panes, tabIds } from '../shared/layout';
+import { GitTracker } from './git';
+import type { GitStatus } from '../shared/git';
 
 const POLL_MS = 1000;
 const SESSION_POLL_MS = 2000;
 /** How often the session files of running agents are read for their context and tokens. */
 const USAGE_POLL_MS = 2000;
+/** How often the git state of the tabs in view is read. */
+const GIT_POLL_MS = 3000;
 /** Sessions a tab or a workspace keeps for its totals; the oldest are dropped. */
 const MAX_AGENT_SESSIONS = 50;
 /** How often one terminal's scrollback may be saved; one at a time keeps each pause short. */
@@ -175,6 +179,7 @@ class Daemon {
     repeat(() => logIfSlow('process poll', SLOW_POLL_MS, () => this.pollProcesses()), POLL_MS);
     repeat(() => logIfSlow('session poll', SLOW_POLL_MS, () => this.pollSessions()), SESSION_POLL_MS);
     repeat(() => logIfSlow('usage poll', SLOW_POLL_MS, () => this.pollUsage()), USAGE_POLL_MS);
+    repeat(() => logIfSlow('git poll', SLOW_POLL_MS, () => this.pollGit()), GIT_POLL_MS);
     repeat(() => this.persistScrollback(), SCROLLBACK_TICK_MS);
     this.watchOutput();
     watchEventLoop('daemon', BLOCKED_MS, () => ({ busiest: this.busiest() }));
@@ -611,6 +616,8 @@ class Daemon {
   }
 
   private handleAction(action: Action): void {
+    // The tabs in view may have changed.
+    this.pollGitSoon();
     switch (action.type) {
       case 'closeGroup':
       case 'reopenGroup':
@@ -650,6 +657,7 @@ class Daemon {
         if (info.shellCwd && info.shellCwd !== terminal.cwd) {
           terminal.cwd = info.shellCwd;
           changed = true;
+          this.pollGitSoon();
         }
         if (info.shellEnv && !tracked.shellEnv) {
           tracked.shellEnv = info.shellEnv;
@@ -877,6 +885,75 @@ class Daemon {
     }
   }
 
+  // --- git state of the tabs in view ---
+
+  private readonly gitTracker = new GitTracker(this.env);
+  private readonly gitStatus = new Map<string, GitStatus>();
+  private gitPolling = false;
+  private gitSoon: NodeJS.Timeout | null = null;
+
+  /** The folder git looks at for a terminal: its program's, else its shell's. */
+  private gitCwd(terminal: TerminalState): string {
+    return terminal.job?.cwd || terminal.cwd;
+  }
+
+  /** Terminals shown in each window's active workspace, one per pane. */
+  private terminalsInView(): TerminalState[] {
+    const active = new Set(this.state.windows.map((w) => w.activeWorkspaceId));
+    const shown: TerminalState[] = [];
+    for (const group of this.state.groups) {
+      for (const workspace of group.workspaces) {
+        if (!active.has(workspace.id)) continue;
+        for (const pane of panes(workspace.root)) {
+          const terminal = this.state.terminals[pane.activeTab];
+          if (terminal) shown.push(terminal);
+        }
+      }
+    }
+    return shown;
+  }
+
+  /** Reads the git state of the tabs in view; terminals in one folder share a read. */
+  private async pollGit(): Promise<void> {
+    if (this.shuttingDown || this.gitPolling) return;
+    this.gitPolling = true;
+    try {
+      const shown = this.terminalsInView();
+      const read = await Promise.all(shown.map(async (t) => [t.id, await this.gitTracker.status(this.gitCwd(t))] as const));
+      let changed = false;
+      const seen = new Set<string>();
+      for (const [id, status] of read) {
+        if (!status || !this.state.terminals[id]) continue;
+        seen.add(id);
+        if (JSON.stringify(status) !== JSON.stringify(this.gitStatus.get(id))) {
+          this.gitStatus.set(id, status);
+          changed = true;
+        }
+      }
+      // Tabs out of view keep their last state, so switching back shows it at once.
+      for (const id of this.gitStatus.keys()) {
+        const terminal = this.state.terminals[id];
+        if (!terminal || (!seen.has(id) && shown.includes(terminal))) {
+          this.gitStatus.delete(id);
+          changed = true;
+        }
+      }
+      this.gitTracker.keepOnly(Object.values(this.state.terminals).map((t) => this.gitCwd(t)));
+      if (changed) this.changed();
+    } finally {
+      this.gitPolling = false;
+    }
+  }
+
+  /** Reads git soon after the tabs in view changed, rather than at the next poll. */
+  private pollGitSoon(): void {
+    if (this.gitSoon) return;
+    this.gitSoon = setTimeout(() => {
+      this.gitSoon = null;
+      void this.pollGit().catch((err) => log('git poll failed', err));
+    }, 100);
+  }
+
   // --- state distribution ---
 
   /** Publishes the state to clients and saves it. */
@@ -898,7 +975,7 @@ class Daemon {
     for (const [id, terminal] of Object.entries(this.state.terminals)) {
       terminals[id] = { ...terminal, env: {}, job: terminal.job && { ...terminal.job, env: {} }, agentSessions: undefined };
     }
-    return { ...this.state, terminals, closedGroups: this.closedGroups, usage: Object.fromEntries(this.agentUsage), profiles: Object.fromEntries(this.profiles) };
+    return { ...this.state, terminals, closedGroups: this.closedGroups, usage: Object.fromEntries(this.agentUsage), profiles: Object.fromEntries(this.profiles), git: Object.fromEntries(this.gitStatus) };
   }
 
   /** Saves in the background; changes made while a save runs are written right after it. */
@@ -1003,6 +1080,13 @@ class Daemon {
           .catch(() => null)
           .then((details) => client.send({ type: 'usage', terminalId: msg.terminalId, details }));
         break;
+      case 'git': {
+        const terminal = this.state.terminals[String(msg.terminalId)];
+        void (terminal ? this.gitTracker.details(this.gitCwd(terminal)) : Promise.resolve(null))
+          .catch(() => null)
+          .then((details) => client.send({ type: 'git', terminalId: msg.terminalId, details }));
+        break;
+      }
       case 'show':
         void this.show(client, msg).catch((err) => client.send({ type: 'error', message: (err as Error).message }));
         break;

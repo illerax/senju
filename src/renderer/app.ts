@@ -26,6 +26,7 @@ import { SettingsView } from './settings-view';
 import { TerminalView } from './terminal-view';
 import { Overview, OVERVIEW_LINES, type OverviewCard } from './overview';
 import { contextLevel, UsageView } from './usage-view';
+import { gitLabel, gitTitle, GitView } from './git-view';
 import { contextPercent, formatTokens, profileText } from '../shared/usage';
 import { measureSwitch, nameTerminals, note, report, startPerfMonitor, terminalName } from './perf-monitor';
 import { applyTheme } from './theme';
@@ -1151,6 +1152,17 @@ function renderStatus(): void {
     where.prepend(swatch);
     parts.push(where);
   }
+  // The branch of the focused tab's folder.
+  const tabId = focusedPane()?.activeTab;
+  const git = tabId ? state.git?.[tabId] : undefined;
+  if (tabId && git) {
+    const branch = item('link status-git', '', gitTitle(git));
+    branch.insertAdjacentHTML('beforeend', iconSvg('branch', 12));
+    branch.append(el('span', 'status-git-name', gitLabel(git)));
+    if (git.changed) branch.append(el('span', 'status-git-dirty', `●${git.changed}`));
+    branch.addEventListener('click', () => gitView.open(tabId));
+    parts.push(branch);
+  }
   parts.push(el('span', 'status-spacer'));
   let agents = 0;
   for (const group of state.groups) {
@@ -1300,6 +1312,10 @@ const usageView = new UsageView({
   request: (terminalId) => senju.send({ type: 'usage', terminalId }),
   name: (terminalId) => tabLabel(state.terminals[terminalId]),
   profile: (terminalId) => profileText(state.profiles?.[terminalId]),
+});
+
+const gitView = new GitView({
+  request: (terminalId) => senju.send({ type: 'git', terminalId }),
 });
 
 // --- overview of all agents ---
@@ -1613,6 +1629,9 @@ function onMessage(msg: UiMessage): void {
       break;
     case 'usage':
       usageView.show(msg.terminalId, msg.details);
+      break;
+    case 'git':
+      gitView.show(msg.terminalId, msg.details);
       break;
     case 'data':
       terminals.get(msg.terminalId)?.onData(msg.data);
