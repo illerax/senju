@@ -73,7 +73,7 @@ function lastFocused(): BrowserWindow | null {
 /** Sends terminal output only to the window that shows the terminal, everything else to all windows. */
 function send(msg: DaemonMessage | { type: 'connected'; outdated: boolean }): void {
   if (msg.type === 'state' || msg.type === 'connected') viewerWindows.broadcast('daemon', msg);
-  if (msg.type === 'data' || msg.type === 'snapshot' || msg.type === 'usage') {
+  if (msg.type === 'data' || msg.type === 'snapshot' || msg.type === 'usage' || msg.type === 'git') {
     const owner = windows.get(terminalWindows.get(msg.terminalId) ?? '');
     if (owner) return owner.webContents.send('daemon', msg);
   }

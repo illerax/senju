@@ -1,4 +1,5 @@
 import { tabIds } from './layout';
+import type { GitStatus } from './git';
 import type { AgentProfile, AgentSessionFile, AgentUsage } from './usage';
 
 // Persistent workspace state. The daemon is the single owner and writer of this
@@ -184,6 +185,8 @@ export interface AppState {
   usage?: Record<string, AgentUsage>;
   /** What each running agent runs with, by terminal id. Sent to the UI only. */
   profiles?: Record<string, AgentProfile>;
+  /** Git state of the folders of the tabs in view, by terminal id. Sent to the UI only. */
+  git?: Record<string, GitStatus>;
 }
 
 /** A group closed to disk, as the UI lists it. */
