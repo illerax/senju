@@ -10,7 +10,13 @@ import { OpencodeReader, SessionModel, otherToolActivity } from '../src/daemon/u
 const kimi = builtinRecipes.find((r) => r.name === 'kimi')!;
 const opencode = builtinRecipes.find((r) => r.name === 'opencode')!;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'senju-agents-'));
-afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
+afterAll(() => {
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  } catch {
+    // Windows keeps the database locked while the reader's worker holds it open.
+  }
+});
 
 const wire = (timestamp: number, type: string, payload: Record<string, unknown> = {}) => JSON.stringify({ timestamp, message: { type, payload } });
 

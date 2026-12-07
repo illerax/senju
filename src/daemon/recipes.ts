@@ -284,7 +284,7 @@ export async function listSessions(recipe: Recipe, ctx: TemplateContext, since: 
 
 /** The file of a session, found as listSessions finds them. */
 export async function findSessionFile(recipe: Recipe, ctx: TemplateContext, sessionId: string): Promise<string | null> {
-  if (recipe.session?.sqlite) return databaseSession(expand(recipe.session.sqlite.db, ctx), sessionId);
+  if (recipe.session?.sqlite) return databaseSession(path.normalize(expand(recipe.session.sqlite.db, ctx)), sessionId);
   const spec = recipe.session?.files;
   if (!spec) return null;
   const found: { file: string; name: string }[] = [];
@@ -296,7 +296,7 @@ export async function findSessionFile(recipe: Recipe, ctx: TemplateContext, sess
 /** Sessions of a working directory in an agent's database, newest first; none when it cannot be read. */
 async function databaseSessions(spec: SessionDatabase, ctx: TemplateContext, since: number): Promise<SessionFile[]> {
   try {
-    const rows = await querySqlite(expand(spec.db, ctx), spec.query, { cwd: ctx.cwd, since: Math.floor(since) });
+    const rows = await querySqlite(path.normalize(expand(spec.db, ctx)), spec.query, { cwd: ctx.cwd, since: Math.floor(since) });
     return rows
       .map((row) => ({ id: String(row.id ?? ''), mtime: Number(row.mtime) }))
       .filter((s) => s.id && Number.isFinite(s.mtime))

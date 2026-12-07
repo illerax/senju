@@ -12,6 +12,7 @@ const { parentPort } = require('node:worker_threads');
 const fs = require('node:fs');
 let sqlite = null;
 const dbs = new Map();
+const used = new Map();
 function open(file) {
   let db = dbs.get(file);
   if (!db) {
@@ -19,8 +20,17 @@ function open(file) {
     db = new sqlite.DatabaseSync(file, { readOnly: true, timeout: 1000 });
     dbs.set(file, db);
   }
+  used.set(file, Date.now());
   return db;
 }
+// An open database can't be deleted or replaced on Windows: close the idle ones.
+setInterval(() => {
+  for (const [file, db] of dbs) {
+    if (Date.now() - (used.get(file) || 0) < 30000) continue;
+    dbs.delete(file);
+    try { db.close(); } catch {}
+  }
+}, 10000).unref();
 function limits(file) {
   const catalog = JSON.parse(fs.readFileSync(file, 'utf8'));
   const out = {};
