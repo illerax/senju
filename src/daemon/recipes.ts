@@ -2,10 +2,12 @@
 // its session id and resume it. Built-in recipes live in /recipes; users add
 // or override them with JSON files in the config directory.
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { querySqlite } from './reader-worker';
 import { quoteArgs } from './shellquote';
 import type { UsageSpec } from './usage';
 
@@ -14,19 +16,33 @@ import codex from '../../recipes/codex.json';
 import gemini from '../../recipes/gemini.json';
 import antigravity from '../../recipes/antigravity.json';
 import opencode from '../../recipes/opencode.json';
+import kimi from '../../recipes/kimi.json';
 import aider from '../../recipes/aider.json';
 import nvim from '../../recipes/nvim.json';
 
 export interface SessionFiles {
   /** Directory template holding one file per session. */
   dir: string;
-  /** Regular expression for file names; group 1 is the session id. */
+  /**
+   * Regular expression for file names; group 1 is the session id. A pattern
+   * with a slash matches the path below `dir` instead, e.g. "^([0-9a-f-]{36})/wire\\.jsonl$".
+   */
   pattern: string;
   recursive?: boolean;
   /** When recursive, only descend into the N last subdirectories by name (e.g. date folders). */
   newestDirs?: number;
   /** Template of a string that must appear in the first 4 KiB of the file. */
   contains?: string;
+}
+
+export interface SessionDatabase {
+  /** Template of the database file. */
+  db: string;
+  /**
+   * Query returning the sessions of a working directory as rows of `id` and
+   * `mtime` (milliseconds), with the named parameters :cwd and :since.
+   */
+  query: string;
 }
 
 export interface Recipe {
@@ -41,6 +57,8 @@ export interface Recipe {
     /** Regular expression over the paths of the files the agent keeps open; group 1 is the session id. */
     openFile?: string;
     files?: SessionFiles;
+    /** Sessions kept in a SQLite database, read only. */
+    sqlite?: SessionDatabase;
   };
   /** Which original options ${flags} carries over; positional arguments are never carried over. */
   flags?: {
@@ -58,7 +76,7 @@ export interface Recipe {
   usage?: UsageSpec;
 }
 
-export const builtinRecipes = [claudeCode, codex, gemini, antigravity, opencode, aider, nvim] as Recipe[];
+export const builtinRecipes = [claudeCode, codex, gemini, antigravity, opencode, kimi, aider, nvim] as Recipe[];
 
 function isRecipe(value: unknown): value is Recipe {
   const r = value as Recipe;
@@ -175,6 +193,7 @@ export function expand(template: string, ctx: TemplateContext): string {
     cwd: ctx.cwd,
     cwdSlug: ctx.cwd.replace(/[^a-zA-Z0-9]/g, '-'),
     cwdJson: JSON.stringify(ctx.cwd),
+    cwdMd5: crypto.createHash('md5').update(ctx.cwd).digest('hex'),
     home,
     sessionId: ctx.sessionId ?? '',
     program: path.basename(program),
@@ -206,7 +225,7 @@ export interface SessionFile {
   mtime: number;
 }
 
-async function walk(dir: string, spec: SessionFiles, depth: number, out: { file: string; name: string }[]): Promise<void> {
+async function walk(dir: string, spec: SessionFiles, depth: number, out: { file: string; name: string }[], prefix = ''): Promise<void> {
   let entries: fs.Dirent[];
   try {
     entries = await fsp.readdir(dir, { withFileTypes: true });
@@ -214,13 +233,17 @@ async function walk(dir: string, spec: SessionFiles, depth: number, out: { file:
     return;
   }
   const re = new RegExp(spec.pattern);
+  // A pattern over paths names how deep the files are.
+  const levels = spec.pattern.split('/').length - 1;
   for (const entry of entries) {
-    if (entry.isFile() && re.test(entry.name)) out.push({ file: path.join(dir, entry.name), name: entry.name });
+    const name = prefix + entry.name;
+    if (entry.isFile() && re.test(name)) out.push({ file: path.join(dir, entry.name), name });
   }
-  if (spec.recursive && depth < 6) {
+  const descend = levels ? depth < levels : spec.recursive && depth < 6;
+  if (descend) {
     let dirs = entries.filter((e) => e.isDirectory()).map((e) => e.name).sort();
     if (spec.newestDirs) dirs = dirs.slice(-spec.newestDirs);
-    for (const sub of dirs) await walk(path.join(dir, sub), spec, depth + 1, out);
+    for (const sub of dirs) await walk(path.join(dir, sub), spec, depth + 1, out, levels ? `${prefix}${sub}/` : '');
   }
 }
 
@@ -237,6 +260,7 @@ async function head(file: string): Promise<string> {
 
 /** Session files of a recipe for a working directory, modified at or after `since`. */
 export async function listSessions(recipe: Recipe, ctx: TemplateContext, since: number): Promise<SessionFile[]> {
+  if (recipe.session?.sqlite) return databaseSessions(recipe.session.sqlite, ctx, since);
   const spec = recipe.session?.files;
   if (!spec) return [];
   const found: { file: string; name: string }[] = [];
@@ -260,12 +284,40 @@ export async function listSessions(recipe: Recipe, ctx: TemplateContext, since: 
 
 /** The file of a session, found as listSessions finds them. */
 export async function findSessionFile(recipe: Recipe, ctx: TemplateContext, sessionId: string): Promise<string | null> {
+  if (recipe.session?.sqlite) return databaseSession(path.normalize(expand(recipe.session.sqlite.db, ctx)), sessionId);
   const spec = recipe.session?.files;
   if (!spec) return null;
   const found: { file: string; name: string }[] = [];
   await walk(expand(spec.dir, ctx), spec, 0, found);
   const re = new RegExp(spec.pattern);
   return found.find(({ name }) => re.exec(name)?.[1] === sessionId)?.file ?? null;
+}
+
+/** Sessions of a working directory in an agent's database, newest first; none when it cannot be read. */
+async function databaseSessions(spec: SessionDatabase, ctx: TemplateContext, since: number): Promise<SessionFile[]> {
+  try {
+    const rows = await querySqlite(path.normalize(expand(spec.db, ctx)), spec.query, { cwd: ctx.cwd, since: Math.floor(since) });
+    return rows
+      .map((row) => ({ id: String(row.id ?? ''), mtime: Number(row.mtime) }))
+      .filter((s) => s.id && Number.isFinite(s.mtime))
+      .sort((a, b) => b.mtime - a.mtime);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * A session kept in a database, named like a file for the usage reader and
+ * the totals of a tab: "<database>#<session id>".
+ */
+export function databaseSession(db: string, sessionId: string): string {
+  return `${db}#${sessionId}`;
+}
+
+/** The database and the session of a name made by databaseSession. */
+export function parseDatabaseSession(name: string): { db: string; sessionId: string } | null {
+  const at = name.lastIndexOf('#');
+  return at > 0 ? { db: name.slice(0, at), sessionId: name.slice(at + 1) } : null;
 }
 
 /** Command that brings an agent back after a reboot, or null if the recipe cannot. */

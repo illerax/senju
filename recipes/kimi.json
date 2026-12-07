@@ -1,0 +1,24 @@
+{
+  "name": "kimi",
+  "match": "^kimi$|^kimi-cli$",
+  "session": {
+    "args": ["(?:--session|--resume|-S|-r)[ =]([0-9a-f-]{36})"],
+    "files": {
+      "dir": "${env:KIMI_SHARE_DIR:-~/.kimi}/sessions/${cwdMd5}",
+      "pattern": "^([0-9a-f-]{36})/wire\\.jsonl$"
+    }
+  },
+  "flags": {
+    "drop": ["--session", "--resume", "-S", "-r", "--continue", "-C", "--prompt", "-p", "--command", "-c", "--print", "--quiet", "--acp", "--wire", "--final-message-only"],
+    "withValue": [
+      "--session", "--resume", "-S", "-r", "--prompt", "-p", "--command", "-c", "--work-dir", "-w", "--add-dir",
+      "--config", "--config-file", "--model", "-m", "--agent", "--agent-file", "--mcp-config-file", "--mcp-config",
+      "--skills-dir", "--max-steps-per-turn", "--max-retries-per-step", "--max-ralph-iterations", "--output-format", "--input-format"
+    ]
+  },
+  "resume": "kimi ${flags} --session ${sessionId}",
+  "fallback": "kimi ${flags} --continue",
+  "usage": {
+    "format": "kimi"
+  }
+}

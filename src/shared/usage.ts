@@ -1,8 +1,8 @@
 // What an agent's session costs in tokens and how full its context is, read
 // by the daemon from the session files the agent writes (daemon/usage.ts).
 
-/** How an agent's session files are read: Claude Code's or Codex's jsonl. */
-export type UsageFormat = 'claude-code' | 'codex';
+/** How an agent's sessions are read: Claude Code's, Codex's or Kimi CLI's jsonl, or OpenCode's database. */
+export type UsageFormat = 'claude-code' | 'codex' | 'kimi' | 'opencode';
 
 /** A session file of an agent, kept to count what a tab or a workspace used over all its sessions. */
 export interface AgentSessionFile {

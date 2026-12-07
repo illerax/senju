@@ -1,13 +1,18 @@
 // Token usage and context of agent sessions, read from the files the agents
-// write: Claude Code's session jsonl (with its subagents' files next to it)
-// and Codex's rollout jsonl. The formats are the agents' own and may change;
+// write: Claude Code's session jsonl (with its subagents' files next to it),
+// Codex's rollout jsonl, Kimi CLI's wire.jsonl, and the rows of OpenCode's
+// database. The formats are the agents' own and may change;
 // lines that don't fit are skipped, so a new format shows less, never wrong
 // numbers. Files are read incrementally, in chunks with pauses in between, so
 // a session of many megabytes never stalls the terminals.
 
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { toolActivity } from './agent-hooks';
+import { catalogLimits, querySqlite } from './reader-worker';
+import { parseDatabaseSession } from './recipes';
+import type { AgentState } from '../shared/types';
 import { addTokens, noTokens, type ContextPart, type ContextWindow, type PromptUsage, type TokenCounts, type UsageFormat, type AgentSessionFile, type UsageTotals } from '../shared/usage';
 
 /** How a recipe reads usage from the agent's session files. */
@@ -32,6 +37,25 @@ interface Pending {
   chars: number;
 }
 
+/** What an agent without hooks is doing, as its session tells (Kimi CLI, OpenCode). */
+export type SessionStatus = Omit<AgentState, 'tasks'>;
+
+/** A row of OpenCode's database: a message, or a part of one (a tool call, text, reasoning). */
+export interface OpencodeRow {
+  kind: 'message' | 'part';
+  id: string;
+  type: string;
+  at: number;
+  /** A message's data, parsed. */
+  data?: Record<string, unknown>;
+  /** A tool part's tool, state and input (JSON text). */
+  name?: string;
+  status?: string;
+  input?: string;
+  /** The size of a part's data, in characters. */
+  size?: number;
+}
+
 /**
  * What one session file says: totals, the last context and what fills it.
  * Fed line by line; the context is split among its parts in proportion to
@@ -39,6 +63,10 @@ interface Pending {
  */
 export class SessionModel {
   model?: string;
+  /** Who serves the model, when the agent names it (OpenCode's providers). */
+  provider?: string;
+  /** What the agent is doing, for agents whose sessions tell it. */
+  status?: SessionStatus;
   context = 0;
   /** Reported by the agent (Codex). */
   window?: number;
@@ -57,6 +85,8 @@ export class SessionModel {
   private base: Pending[] = [];
   private codexTotal = -1;
   private compactedAt?: number;
+  /** Sizes of OpenCode's parts already counted, by part id. */
+  private readonly partSizes = new Map<string, number>();
 
   constructor(readonly format: UsageFormat) {}
 
@@ -71,7 +101,8 @@ export class SessionModel {
     }
     if (!entry || typeof entry !== 'object') return;
     if (this.format === 'claude-code') this.claude(entry);
-    else this.codex(entry);
+    else if (this.format === 'kimi') this.kimi(entry);
+    else if (this.format === 'codex') this.codex(entry);
   }
 
   /** The parts of the context, biggest first; the smaller ones summed up by kind. */
@@ -287,7 +318,151 @@ export class SessionModel {
     }
   }
 
+  // --- Kimi CLI ---
+
+  /** A record of wire.jsonl: {"timestamp": seconds, "message": {"type", "payload"}}. */
+  private kimi(entry: Record<string, unknown>): void {
+    const at = Math.round(num(entry.timestamp) * 1000);
+    const message = record(entry.message);
+    const payload = record(message.payload);
+    const set = (state: SessionStatus['state'], extra: Partial<SessionStatus> = {}) => this.setStatus({ state, at, ...extra });
+    switch (message.type) {
+      case 'TurnBegin':
+      case 'SteerInput': {
+        const text = textOf(payload.user_input);
+        this.add(YOU, text.length);
+        if (message.type === 'TurnBegin') this.prompt(text, at);
+        set('working');
+        return;
+      }
+      case 'StepBegin':
+      case 'StepRetry':
+      case 'CompactionBegin':
+        set('working');
+        return;
+      case 'CompactionEnd':
+        this.compact(at, this.context, 0);
+        return;
+      case 'ContentPart':
+      case 'TextPart':
+      case 'ThinkPart':
+        this.add(AGENT, (str(payload.text) || str(payload.think)).length);
+        return;
+      case 'ToolCall': {
+        const fn = record(payload.function);
+        const activity = otherToolActivity(str(fn.name), str(fn.arguments));
+        this.calls.set(str(payload.id), activity);
+        this.add(AGENT, str(fn.arguments).length + str(fn.name).length);
+        set('working', { activity });
+        return;
+      }
+      case 'ToolResult': {
+        const value = record(payload.return_value);
+        this.add(this.calls.get(str(payload.tool_call_id)) ?? 'Tool results', textOf(value.output).length);
+        set('working');
+        return;
+      }
+      case 'ApprovalRequest':
+        set('permission', { activity: this.calls.get(str(payload.tool_call_id)) ?? (str(payload.description).split('\n')[0] || undefined) });
+        return;
+      case 'ApprovalResponse':
+        set('working');
+        return;
+      case 'QuestionRequest':
+        set('question', { activity: this.calls.get(str(payload.tool_call_id)) });
+        return;
+      case 'StepInterrupted':
+        set('waiting');
+        return;
+      case 'TurnEnd':
+        set('done');
+        return;
+      case 'StatusUpdate': {
+        const usage = record(payload.token_usage);
+        if (num(payload.max_context_tokens)) this.window = num(payload.max_context_tokens);
+        if (!Object.keys(usage).length) return;
+        const counts: TokenCounts = {
+          input: num(usage.input_other),
+          cacheRead: num(usage.input_cache_read),
+          cacheWrite: num(usage.input_cache_creation),
+          output: num(usage.output),
+        };
+        this.request(counts, counts.input + counts.cacheRead + counts.cacheWrite, at);
+        return;
+      }
+    }
+  }
+
+  // --- OpenCode ---
+
+  /** A message or part of OpenCode's database, new or updated since it was last fed. */
+  opencode(row: OpencodeRow): void {
+    const at = row.at;
+    const set = (state: SessionStatus['state'], extra: Partial<SessionStatus> = {}) => this.setStatus({ state, at, ...extra });
+    if (row.kind === 'part') {
+      const grown = (row.size ?? 0) - (this.partSizes.get(row.id) ?? 0);
+      this.partSizes.set(row.id, row.size ?? 0);
+      if (row.type !== 'tool') {
+        if (row.type === 'text' || row.type === 'reasoning') this.add(AGENT, grown);
+        return;
+      }
+      const activity = otherToolActivity(row.name ?? '', row.input ?? '');
+      this.calls.set(row.id, activity);
+      this.add(activity, grown);
+      if (row.status === 'pending' || row.status === 'running') set(row.name === 'question' ? 'question' : 'working', { activity });
+      return;
+    }
+    const data = row.data ?? {};
+    const model = record(data.model);
+    switch (row.type) {
+      case 'user': {
+        const text = str(data.text);
+        if (this.counted.has(row.id)) return;
+        this.counted.add(row.id);
+        this.add(YOU, text.length);
+        this.prompt(text, at);
+        set('working');
+        return;
+      }
+      case 'model-switched':
+        if (str(model.id)) this.model = str(model.id);
+        if (str(model.providerID)) this.provider = str(model.providerID);
+        return;
+      case 'assistant': {
+        if (str(model.id)) this.model = str(model.id);
+        if (str(model.providerID)) this.provider = str(model.providerID);
+        const tokens = record(data.tokens);
+        const cache = record(tokens.cache);
+        const completed = num(record(data.time).completed) > 0;
+        if (!completed) {
+          set('working');
+          return;
+        }
+        if (!Object.keys(tokens).length || this.counted.has(row.id)) return;
+        this.counted.add(row.id);
+        const counts: TokenCounts = { input: num(tokens.input), cacheRead: num(cache.read), cacheWrite: num(cache.write), output: num(tokens.output) + num(tokens.reasoning) };
+        this.request(counts, counts.input + counts.cacheRead + counts.cacheWrite, at);
+        return;
+      }
+      case 'idle': {
+        const outcome = str(data.outcome);
+        if (outcome === 'succeeded') set('done');
+        else if (outcome === 'failed') set('error', { error: str(record(data.error).message).split('\n')[0].slice(0, 120) || undefined });
+        else set('waiting');
+        return;
+      }
+      case 'compaction':
+        this.compact(at, this.context, 0);
+        return;
+    }
+  }
+
   // --- common ---
+
+  /** Rows can arrive out of order (OpenCode updates old ones); a status never goes back in time. */
+  private setStatus(status: SessionStatus): void {
+    if (!this.status || status.at >= this.status.at) this.status = status;
+  }
 
   private add(label: string, chars: number): void {
     if (chars > 0) this.pending.push({ label, chars });
@@ -387,6 +562,43 @@ function codexActivity(name: string, input: string): string {
   return name || 'Tool call';
 }
 
+/**
+ * What a tool call of an agent other than Claude Code does, named like
+ * Claude Code's: Kimi CLI's Shell or ReadFile and OpenCode's bash or read
+ * become "Bash: npm test" and "Read src/app.ts".
+ */
+export function otherToolActivity(name: string, args: string): string {
+  let input: Record<string, unknown> = {};
+  try {
+    input = record(JSON.parse(args));
+  } catch {
+    // Arguments still being written, or not JSON.
+  }
+  const file = str(input.file_path) || str(input.filePath) || str(input.path);
+  const tools: Record<string, string> = {
+    bash: 'Bash',
+    shell: 'Bash',
+    read: 'Read',
+    readfile: 'Read',
+    write: 'Write',
+    writefile: 'Write',
+    edit: 'Edit',
+    multiedit: 'Edit',
+    strreplacefile: 'Edit',
+    patch: 'Edit',
+    grep: 'Grep',
+    glob: 'Glob',
+    webfetch: 'WebFetch',
+    fetchurl: 'WebFetch',
+    websearch: 'WebSearch',
+    searchweb: 'WebSearch',
+    task: 'Task',
+  };
+  const tool = tools[name.toLowerCase()];
+  if (!tool) return name || 'Tool call';
+  return toolActivity({ tool_name: tool, tool_input: { ...input, file_path: file } }) ?? tool;
+}
+
 function safeTest(pattern: string, text: string): boolean {
   try {
     return new RegExp(pattern).test(text);
@@ -412,8 +624,14 @@ function textOf(content: unknown): string {
 const CHUNK = 512 * 1024;
 const pause = () => new Promise<void>((resolve) => setImmediate(resolve));
 
+/** Reads a session as it grows, feeding what is new to its model. */
+interface Reader {
+  model: SessionModel;
+  update(): Promise<boolean>;
+}
+
 /** Reads a session file as it grows, feeding new lines to its model. */
-export class SessionReader {
+export class SessionReader implements Reader {
   model: SessionModel;
   private offset = 0;
   private rest: Buffer = Buffer.alloc(0);
@@ -464,6 +682,85 @@ export class SessionReader {
   }
 }
 
+const OPENCODE_MESSAGES = `select id, type, time_created as at, time_updated as updated, data
+  from session_message where session_id = :id and time_updated >= :since order by time_created, seq`;
+const OPENCODE_PARTS = `select message_id || ':' || ordinal as id, type, time_created as at, time_updated as updated, length(data) as size,
+  case when type = 'tool' and json_valid(data) then json_extract(data, '$.name') end as name,
+  case when type = 'tool' and json_valid(data) then json_extract(data, '$.state.status') end as status,
+  case when type = 'tool' and json_valid(data) then json_object(${['command', 'filePath', 'path', 'pattern', 'url', 'query', 'description']
+    .map((key) => `'${key}', substr(json_extract(data, '$.state.input.${key}'), 1, 300)`)
+    .join(', ')}) end as input
+  from session_part where session_id = :id and time_updated >= :since order by time_created, ordinal`;
+
+/** OpenCode's catalog of models with their context windows, read again at most every 10 minutes. */
+let catalog: { at: number; limits: Promise<Record<string, number>> } | null = null;
+function opencodeLimits(): Promise<Record<string, number>> {
+  if (!catalog || Date.now() - catalog.at > 600_000) {
+    const dir = process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache');
+    catalog = { at: Date.now(), limits: catalogLimits(path.join(dir, 'opencode', 'models.json')).catch(() => ({})) };
+  }
+  return catalog.limits;
+}
+
+/** Reads a session in OpenCode's database: the messages and parts added or changed since the last read. */
+export class OpencodeReader implements Reader {
+  model = new SessionModel('opencode');
+  private since = 0;
+  /** When each row was last fed, to feed a row again only when it changed. */
+  private readonly fed = new Map<string, number>();
+  private reading: Promise<boolean> | null = null;
+
+  constructor(readonly file: string) {}
+
+  update(): Promise<boolean> {
+    this.reading ??= this.read().finally(() => (this.reading = null));
+    return this.reading;
+  }
+
+  private async read(): Promise<boolean> {
+    const name = parseDatabaseSession(this.file);
+    if (!name) return false;
+    const params = { id: name.sessionId, since: this.since };
+    let rows: Array<OpencodeRow & { updated: number }>;
+    try {
+      const [messages, parts] = await Promise.all([
+        querySqlite<{ id: string; type: string; at: number; updated: number; data: string }>(name.db, OPENCODE_MESSAGES, params),
+        querySqlite<{ id: string; type: string; at: number; updated: number; size: number; name: string | null; status: string | null; input: string | null }>(name.db, OPENCODE_PARTS, params),
+      ]);
+      rows = [
+        ...messages.map((m) => {
+          let data: Record<string, unknown> = {};
+          try {
+            data = record(JSON.parse(m.data));
+          } catch {
+            // Skipped: shows less, never wrong numbers.
+          }
+          return { kind: 'message' as const, id: m.id, type: m.type, at: m.at, updated: m.updated, data };
+        }),
+        ...parts.map((p) => ({ kind: 'part' as const, id: p.id, type: p.type, at: p.at, updated: p.updated, size: p.size, name: p.name ?? undefined, status: p.status ?? undefined, input: p.input ?? undefined })),
+      ].sort((a, b) => a.at - b.at);
+    } catch {
+      return false;
+    }
+    let changed = false;
+    for (const row of rows) {
+      this.since = Math.max(this.since, row.updated);
+      if (this.fed.get(row.id) === row.updated) continue;
+      this.fed.set(row.id, row.updated);
+      this.model.opencode(row);
+      changed = true;
+    }
+    if (this.model.model && this.model.provider && !this.model.window) {
+      const window = (await opencodeLimits())[`${this.model.provider}/${this.model.model}`];
+      if (window) {
+        this.model.window = window;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+}
+
 /** The files Claude Code writes for the subagents of a session: <session>/subagents/*.jsonl. */
 export async function subagentFiles(sessionFile: string, format: UsageFormat): Promise<string[]> {
   if (format !== 'claude-code') return [];
@@ -474,12 +771,12 @@ export async function subagentFiles(sessionFile: string, format: UsageFormat): P
 
 /** Keeps a reader per session file and sums up sessions with their subagents. */
 export class UsageTracker {
-  private readonly readers = new Map<string, SessionReader>();
+  private readonly readers = new Map<string, Reader>();
 
-  private reader(file: string, format: UsageFormat): SessionReader {
+  private reader(file: string, format: UsageFormat): Reader {
     let reader = this.readers.get(file);
     if (!reader) {
-      reader = new SessionReader(file, format);
+      reader = format === 'opencode' ? new OpencodeReader(file) : new SessionReader(file, format);
       this.readers.set(file, reader);
     }
     return reader;

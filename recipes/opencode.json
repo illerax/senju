@@ -1,9 +1,20 @@
 {
   "name": "opencode",
-  "match": "^opencode$|opencode-ai",
+  "match": "^opencode(\\.exe)?$|opencode-ai|@opencode/cli",
   "session": {
-    "args": ["(?:--session|-s)[ =](\\S+)"]
+    "args": ["(?:--session|-s)[ =](ses_\\w+)"],
+    "sqlite": {
+      "db": "${env:XDG_DATA_HOME:-~/.local/share}/opencode/opencode.db",
+      "query": "select id, time_updated as mtime from session_v2 where directory = :cwd and parent_id is null and time_archived is null and time_updated >= :since"
+    }
   },
-  "resume": "opencode --session ${sessionId}",
-  "fallback": "opencode --continue"
+  "flags": {
+    "drop": ["--session", "-s", "--continue", "-c", "--prompt", "-p"],
+    "withValue": ["--session", "-s", "--prompt", "-p", "--server", "--log-level"]
+  },
+  "resume": "opencode ${flags} --session ${sessionId}",
+  "fallback": "opencode ${flags} --continue",
+  "usage": {
+    "format": "opencode"
+  }
 }
