@@ -1,7 +1,7 @@
 // What an agent runs with: its configuration folder, account, API endpoint,
 // key and model, read from its environment, its command line and the files of
 // its configuration (Claude Code's settings.json and .claude.json, Codex's
-// config.toml and auth.json). Only the parts that tell agents apart are kept:
+// config.toml and auth.json, Kimi CLI's config.toml). Only the parts that tell agents apart are kept:
 // never a whole key or token.
 
 import fs from 'node:fs';
@@ -78,7 +78,17 @@ function jwtClaims(token: string | undefined): Record<string, unknown> {
 
 /** The profile of an agent, by the format of its sessions. `env` is the agent's environment. */
 export async function agentProfile(format: UsageFormat, env: Record<string, string | undefined>, argv: string[]): Promise<AgentProfile> {
-  return format === 'claude-code' ? claudeProfile(env, argv) : codexProfile(env, argv);
+  switch (format) {
+    case 'claude-code':
+      return claudeProfile(env, argv);
+    case 'codex':
+      return codexProfile(env, argv);
+    case 'kimi':
+      return kimiProfile(env, argv);
+    case 'opencode':
+      // The model and its provider come from the session.
+      return { model: optionValue(argv, ['--model', '-m']) };
+  }
 }
 
 async function claudeProfile(env: Record<string, string | undefined>, argv: string[]): Promise<AgentProfile> {
@@ -133,6 +143,18 @@ async function codexProfile(env: Record<string, string | undefined>, argv: strin
     profile.plan = str(record(claims['https://api.openai.com/auth']).chatgpt_plan_type);
   }
   return profile;
+}
+
+async function kimiProfile(env: Record<string, string | undefined>, argv: string[]): Promise<AgentProfile> {
+  const own = env.KIMI_SHARE_DIR;
+  const configFile = optionValue(argv, ['--config-file']) ?? path.join(own || path.join(os.homedir(), '.kimi'), 'config.toml');
+  const config = (await readCached(path.resolve(configFile), topLevelToml)) ?? {};
+  return {
+    config: own ? tilde(own) : undefined,
+    endpoint: endpointOf(env.KIMI_BASE_URL, /(^|\.)(moonshot\.(ai|cn)|kimi\.com)$/),
+    key: keyHint(env.KIMI_API_KEY),
+    model: optionValue(argv, ['--model', '-m']) ?? env.KIMI_MODEL_NAME ?? config.default_model,
+  };
 }
 
 /** The plain string keys at the top of a TOML file, before its first table. */

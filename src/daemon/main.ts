@@ -12,7 +12,7 @@ import { applyHookEvent, backgroundDiagnostics, EventSpool, hookEnv, writeHookPl
 import { describeSaved, insertRestored, listClosed, readSavedGroup, restoreGroup, snapshotGroup, writeSavedGroup } from './closed-groups';
 import { diagnose, diagnoseError, systemInfo, watchEventLoop } from '../shared/diagnostics';
 import { loadSettings, type Settings } from '../shared/settings';
-import type { AppState, ClosedGroupInfo, JobState, SavedGroup, TerminalState, ViewerState } from '../shared/types';
+import type { AgentState, AppState, ClosedGroupInfo, JobState, SavedGroup, TerminalState, ViewerState } from '../shared/types';
 import { baseEnv, BUSY_MS, TerminalSession } from './terminal';
 import { hasChildren, inspectTerminals, openFiles, type ProcessInfo } from './procinfo';
 import { findSessionFile, listSessions, loadRecipes, programOf, matchRecipe, requiredFiles, sessionFromArgs, sessionFromOpenFiles, sessionFromPidFile, type Recipe } from './recipes';
@@ -23,7 +23,7 @@ import { applyAction, closeTab, findTab, newId, repairWindows, showViewer, shown
 import { commandEnv, mcpServer, writeCommand } from './senju-command';
 import { ownedFileName, readViewerFile, writeOwned } from './viewers';
 import { MAX_VIEWER_BYTES, type ViewerContent } from '../shared/viewer';
-import { UsageTracker } from './usage';
+import { UsageTracker, type SessionStatus } from './usage';
 import { agentProfile } from './agent-profile';
 import { addTokens, type AgentProfile, type AgentSessionFile, type AgentUsage, type UsageDetails } from '../shared/usage';
 import { panes, tabIds } from '../shared/layout';
@@ -271,6 +271,8 @@ class Daemon {
       if (this.state.terminals[terminal.id] !== terminal || terminal.job !== job) continue;
       // The model it answered with, rather than the one it was set to.
       if (read?.model.model) profile.model = read.model.model;
+      if (read?.model.provider && read.model.provider !== recipe.name) profile.endpoint ??= read.model.provider;
+      if (read?.model.status && this.applySessionStatus(terminal, read.model.status)) changed = true;
       profiled.add(terminal.id);
       if (JSON.stringify(profile) !== JSON.stringify(this.profiles.get(terminal.id))) {
         this.profiles.set(terminal.id, profile);
@@ -301,6 +303,21 @@ class Daemon {
     const listed = [...Object.values(this.state.terminals), ...this.state.groups.flatMap((g) => g.workspaces)].flatMap((o) => o.agentSessions ?? []);
     this.usage.keepOnly(listed.map((s) => s.file));
     if (changed) this.changed();
+  }
+
+  /**
+   * What an agent without hooks is doing, from its session (Kimi CLI,
+   * OpenCode). These agents animate their screen while they work, so a quiet
+   * terminal with a turn still in progress waits for the user in a way the
+   * session does not record (OpenCode's permission prompts): the status is then
+   * left to the guess from the output. True when the status changed.
+   */
+  private applySessionStatus(terminal: TerminalState, status: SessionStatus): boolean {
+    const next: AgentState | undefined = status.state === 'working' && !terminal.busy ? undefined : { ...status };
+    const current = terminal.agent;
+    if (current?.state === next?.state && current?.activity === next?.activity && current?.error === next?.error) return false;
+    terminal.agent = next;
+    return true;
   }
 
   /** Everything the usage window of an agent shows. */
@@ -823,8 +840,10 @@ class Daemon {
         }
         continue;
       }
-      if (!recipe.session?.files) continue;
-      const key = `${recipe.name}\0${job.cwd}\0${env.CLAUDE_CONFIG_DIR ?? ''}\0${env.CODEX_HOME ?? ''}`;
+      if (!recipe.session?.files && !recipe.session?.sqlite) continue;
+      // Agents with other folders for their sessions keep apart.
+      const homes = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'KIMI_SHARE_DIR', 'XDG_DATA_HOME'].map((name) => env[name] ?? '');
+      const key = [recipe.name, job.cwd, ...homes].join('\0');
       const group = groups.get(key) ?? { recipe, cwd: job.cwd, env, terminals: [] };
       group.terminals.push(terminal);
       groups.set(key, group);
