@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.5](https://github.com/illerax/senju/compare/v0.3.4...v0.3.5) (2026-12-07)
+
+
+### Features
+
+* resume Kimi CLI and OpenCode sessions per tab, with their status and tokens ([#65](https://github.com/illerax/senju/issues/65)) ([cecf31f](https://github.com/illerax/senju/commit/cecf31fb0c7a6d2d32fe435a8c914ca7b2ca754e))
+
 ## [0.3.4](https://github.com/illerax/senju/compare/v0.3.3...v0.3.4) (2026-12-04)
 
 
