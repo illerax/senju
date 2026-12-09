@@ -18,6 +18,7 @@
     "test": "vitest run",
     "test:daemon": "npm run build && node scripts/daemon-smoke.mjs",
     "test:ui": "npm run build && node scripts/ui-smoke.mjs",
+    "test:browser": "npm run build && node scripts/browser-e2e.mjs",
     "postinstall": "electron-rebuild -f -w node-pty",
     "dist": "npm run build && electron-builder",
     "test:perf": "npm run build && node scripts/latency-probe.mjs 30 && node scripts/ui-latency.mjs 20 && node scripts/perf-smoke.mjs && node scripts/agents-perf.mjs 15",

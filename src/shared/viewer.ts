@@ -153,7 +153,19 @@ export function extensionFor(format: string | undefined): string {
 }
 
 /** The tab name of a viewer: the name it was given, or its file's name. */
-export function viewerLabel(viewer: { file: string; name?: string } | undefined): string {
+export function viewerLabel(viewer: { file: string; name?: string; url?: string; title?: string } | undefined): string {
   if (!viewer) return '';
+  if (viewer.url !== undefined) return viewer.name || viewer.title?.trim() || urlHost(viewer.url) || 'New tab';
   return viewer.name || viewer.file.split(/[\\/]/).pop() || viewer.file;
+}
+
+/** The host of an address, or the address itself when it has none (a file, say). */
+function urlHost(url: string): string {
+  if (url === 'about:blank') return '';
+  try {
+    const parsed = new URL(url);
+    return parsed.host || parsed.pathname.split('/').pop() || url;
+  } catch {
+    return url;
+  }
 }

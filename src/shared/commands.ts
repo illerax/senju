@@ -58,6 +58,7 @@ export const commands = {
   newTab: { label: 'New terminal tab', category: 'Tabs', linux: ['Ctrl+Shift+T'], mac: ['Cmd+T'] },
   closeTab: { label: 'Close tab', category: 'Tabs', linux: ['Ctrl+Shift+W'], mac: ['Cmd+W'] },
   openFile: { label: 'Open a file in a viewer tab', category: 'Tabs', linux: ['Ctrl+Shift+P'], mac: ['Cmd+O'] },
+  newBrowserTab: { label: 'New browser tab', category: 'Tabs', linux: ['Ctrl+Shift+L'], mac: ['Cmd+Shift+L'] },
   renameTab: { label: 'Rename tab', category: 'Tabs', linux: ['Ctrl+Shift+R'], mac: ['Cmd+Shift+R'] },
   nextTab: { label: 'Next tab', category: 'Tabs', linux: ['Ctrl+Tab'], mac: ['Ctrl+Tab', 'Cmd+Shift+]'] },
   prevTab: { label: 'Previous tab', category: 'Tabs', linux: ['Ctrl+Shift+Tab'], mac: ['Ctrl+Shift+Tab', 'Cmd+Shift+['] },

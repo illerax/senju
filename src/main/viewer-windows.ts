@@ -4,7 +4,8 @@
 // nothing from the network or the disk.
 
 import path from 'node:path';
-import { BrowserWindow, protocol, type WebContents } from 'electron';
+import { protocol, type WebContents } from 'electron';
+import { createUiWindow, type UiWindow } from './ui-window';
 import type { ClientMessage, DaemonMessage } from '../shared/protocol';
 import { loadSettings, resolveTheme } from '../shared/settings';
 import type { AppState } from '../shared/types';
@@ -19,7 +20,7 @@ export function registerViewerScheme(): void {
 }
 
 export class ViewerWindows {
-  private readonly windows = new Map<string, BrowserWindow>();
+  private readonly windows = new Map<string, UiWindow>();
   /** Windows waiting for a viewer's file, by viewer id. */
   private readonly reads = new Map<string, Set<WebContents>>();
   /** The last content of each HTML viewer, served to its frame. */
@@ -67,13 +68,18 @@ export class ViewerWindows {
     for (const [id, win] of this.windows) {
       if (state.viewers[id]?.window) continue;
       this.windows.delete(id);
-      win.destroy();
+      win.window.destroy();
       if (state.viewers[id]) this.docked(id);
     }
     for (const viewer of Object.values(state.viewers)) {
       if (viewer.window && !this.windows.has(viewer.id)) this.open(viewer.id);
-      this.windows.get(viewer.id)?.setTitle(viewerLabel(viewer));
+      this.windows.get(viewer.id)?.window.setTitle(viewerLabel(viewer));
     }
+  }
+
+  /** The window of a viewer shown on its own. */
+  windowOf(viewerId: string): UiWindow | null {
+    return this.windows.get(viewerId) ?? null;
   }
 
   /** Sends to every viewer window, e.g. settings saved elsewhere. */
@@ -83,30 +89,31 @@ export class ViewerWindows {
 
   private open(viewerId: string): void {
     const viewer = this.state?.viewers[viewerId];
-    const win = new BrowserWindow({
-      width: 960,
-      height: 720,
-      minWidth: 320,
-      minHeight: 240,
-      title: viewer ? viewerLabel(viewer) : 'Senju',
-      icon: process.platform === 'darwin' ? undefined : path.join(__dirname, 'icon.png'),
-      backgroundColor: resolveTheme(loadSettings()).background,
-      show: false,
-      webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
-    });
-    this.windows.set(viewerId, win);
-    win.once('ready-to-show', () => win.show());
-    void win.loadFile(path.join(__dirname, 'renderer', 'viewer.html'), { query: { viewer: viewerId } });
-    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    win.webContents.on('will-navigate', (e) => e.preventDefault());
-    // Page titles must not replace the viewer's name.
-    win.on('page-title-updated', (e) => e.preventDefault());
+    const background = resolveTheme(loadSettings()).background;
+    const ui = createUiWindow(
+      {
+        width: 960,
+        height: 720,
+        minWidth: 320,
+        minHeight: 240,
+        title: viewer ? viewerLabel(viewer) : 'Senju',
+        icon: process.platform === 'darwin' ? undefined : path.join(__dirname, 'icon.png'),
+        backgroundColor: background,
+      },
+      path.join(__dirname, 'preload.js'),
+      background,
+    );
+    const win = ui.window;
+    this.windows.set(viewerId, ui);
+    void ui.webContents.loadFile(path.join(__dirname, 'renderer', 'viewer.html'), { query: { viewer: viewerId } });
+    ui.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    ui.webContents.on('will-navigate', (e) => e.preventDefault());
     win.on('close', () => {
       // Closed by the user: the viewer goes; on quit it opens again with the app.
-      if (this.windows.get(viewerId) === win && !this.quitting()) this.daemon.send({ type: 'action', action: { type: 'closeViewer', viewerId } });
+      if (this.windows.get(viewerId) === ui && !this.quitting()) this.daemon.send({ type: 'action', action: { type: 'closeViewer', viewerId } });
     });
     win.on('closed', () => {
-      if (this.windows.get(viewerId) === win) this.windows.delete(viewerId);
+      if (this.windows.get(viewerId) === ui) this.windows.delete(viewerId);
     });
   }
 }

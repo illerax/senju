@@ -31,6 +31,7 @@ import { contextPercent, formatTokens, profileText } from '../shared/usage';
 import { measureSwitch, nameTerminals, note, report, startPerfMonitor, terminalName } from './perf-monitor';
 import { applyTheme } from './theme';
 import { ViewerView } from './viewer-view';
+import { BrowserView, scheduleSlots, watchBrowserSlots } from './browser-view';
 import { viewerLabel } from '../shared/viewer';
 import { windowChoices } from './window-choices';
 
@@ -48,6 +49,7 @@ let home: string;
 let keymap: Keymap;
 const terminals = new Map<string, TerminalView>();
 const viewers = new Map<string, ViewerView>();
+const browserTabs = new Map<string, BrowserView>();
 const paneViews = new Map<string, PaneView>();
 /** Split containers of the rendered layout, for applying sizes without rebuilding. */
 const splitElements = new Map<string, { node: SplitNode; children: HTMLElement[] }>();
@@ -121,9 +123,9 @@ function focusedTerminal(): TerminalView | undefined {
 }
 
 /** The terminal or viewer of the focused pane's active tab. */
-function focusedTab(): TerminalView | ViewerView | undefined {
+function focusedTab(): TerminalView | ViewerView | BrowserView | undefined {
   const pane = focusedPane();
-  return pane ? (terminals.get(pane.activeTab) ?? viewers.get(pane.activeTab)) : undefined;
+  return pane ? (terminals.get(pane.activeTab) ?? viewers.get(pane.activeTab) ?? browserTabs.get(pane.activeTab)) : undefined;
 }
 
 function shortPath(p: string): string {
@@ -583,6 +585,34 @@ function viewerView(viewerId: string): ViewerView {
   return view;
 }
 
+/** Focuses the pane of a tab of the active workspace, as when the user clicks in it. */
+function focusTabPane(id: string): void {
+  const workspace = activeContext()?.workspace;
+  const pane = workspace && panes(workspace.root).find((p) => p.tabs.includes(id));
+  if (pane && workspace.focusedPaneId !== pane.id) act({ type: 'focusPane', paneId: pane.id });
+  if (pane) markFocus(pane.id);
+}
+
+function browserTab(viewerId: string): BrowserView {
+  let view = browserTabs.get(viewerId);
+  if (!view) {
+    view = new BrowserView(viewerId, { onFocus: focusTabPane, popOut: (id) => act({ type: 'popOutViewer', viewerId: id }) });
+    browserTabs.set(viewerId, view);
+  }
+  return view;
+}
+
+/** Opens a browser tab in the focused pane, its address field ready for typing. */
+function newBrowserTab(): void {
+  const pane = focusedPane();
+  if (!pane) return;
+  act({ type: 'openBrowser', paneId: pane.id, url: 'about:blank' });
+  pendingAddressFocus = true;
+}
+
+/** A browser tab opened by the user: its address field takes the focus once it shows. */
+let pendingAddressFocus = false;
+
 /** Opens a file the user picks in a viewer tab of the focused pane. */
 async function openFile(): Promise<void> {
   const pane = focusedPane();
@@ -625,6 +655,7 @@ async function terminalMenu(terminalId: string, e: MouseEvent): Promise<void> {
     { id: '-', label: '' },
     { id: 'tab', label: 'New Tab', accelerator: keymap.accelerator('newTab') },
     { id: 'openFile', label: 'Open File…', accelerator: keymap.accelerator('openFile') },
+    { id: 'browser', label: 'New Browser Tab', accelerator: keymap.accelerator('newBrowserTab') },
     { id: 'right', label: 'Split Right', accelerator: keymap.accelerator('splitRight') },
     { id: 'down', label: 'Split Down', accelerator: keymap.accelerator('splitDown') },
     { id: '-', label: '' },
@@ -644,6 +675,7 @@ async function terminalMenu(terminalId: string, e: MouseEvent): Promise<void> {
   if (choice === 'copyMode') view?.toggleCopyMode();
   if (choice === 'tab') act({ type: 'createTab', paneId: pane.id });
   if (choice === 'openFile') void openFile();
+  if (choice === 'browser') newBrowserTab();
   if (choice === 'right' || choice === 'down') act({ type: 'splitPane', paneId: pane.id, side: choice });
   if (choice === 'closeTab') void closeTab(terminalId);
   if (choice === 'closePane') void closePane(pane);
@@ -782,12 +814,16 @@ class PaneView {
         tab.classList.toggle('active', terminalId === node.activeTab);
         const viewer = state.viewers[terminalId];
         if (viewer) {
-          if (!mark.classList.contains('file')) mark.innerHTML = iconSvg('file', 12);
+          const icon = viewer.url !== undefined ? 'globe' : 'file';
+          if (mark.dataset.icon !== icon) {
+            mark.dataset.icon = icon;
+            mark.innerHTML = iconSvg(icon, 12);
+          }
           mark.className = 'tab-mark file';
           mark.title = '';
           if (!label.querySelector('input')) label.textContent = viewerLabel(viewer);
           usage.hidden = true;
-          tab.title = viewer.owned ? 'Sent by an agent' : shortPath(viewer.file);
+          tab.title = viewer.url !== undefined ? [viewer.title, viewer.url].filter(Boolean).join('\n') : viewer.owned ? 'Sent by an agent' : shortPath(viewer.file);
           return tab;
         }
         const status = agentStatus(terminal);
@@ -810,6 +846,16 @@ class PaneView {
     for (const id of this.tabs.keys()) if (!node.tabs.includes(id)) this.tabs.delete(id);
 
     const viewer = state.viewers[node.activeTab];
+    if (viewer?.url !== undefined) {
+      const view = browserTab(node.activeTab);
+      view.update(viewer);
+      if (this.body.firstChild !== view.element) this.body.replaceChildren(view.element);
+      if (pendingAddressFocus && viewer.url === 'about:blank') {
+        pendingAddressFocus = false;
+        view.focusAddress();
+      }
+      return;
+    }
     if (viewer) {
       const view = viewerView(node.activeTab);
       view.update(viewer);
@@ -885,8 +931,8 @@ class PaneView {
     }
   }
 
-  get activeView(): TerminalView | ViewerView | undefined {
-    return terminals.get(this.node.activeTab) ?? viewers.get(this.node.activeTab);
+  get activeView(): TerminalView | ViewerView | BrowserView | undefined {
+    return terminals.get(this.node.activeTab) ?? viewers.get(this.node.activeTab) ?? browserTabs.get(this.node.activeTab);
   }
 
   tabLabelElement(terminalId: string): HTMLElement | null {
@@ -1545,12 +1591,18 @@ async function runCommand(command: Command): Promise<void> {
     case 'copy': {
       const tab = focusedTab();
       if (tab instanceof ViewerView) return senju.clipboardWrite(tab.selection());
+      if (tab instanceof BrowserView) return senju.browserControl(tab.viewerId, { op: 'copy' });
       return tab?.copy();
     }
     case 'openFile':
       return openFile();
-    case 'paste':
+    case 'newBrowserTab':
+      return newBrowserTab();
+    case 'paste': {
+      const tab = focusedTab();
+      if (tab instanceof BrowserView) return senju.browserControl(tab.viewerId, { op: 'paste' });
       return focusedTerminal()?.paste();
+    }
     case 'find':
       return focusedTerminal()?.find();
     case 'copyMode':
@@ -1609,8 +1661,15 @@ function onMessage(msg: UiMessage): void {
           viewers.delete(id);
         }
       }
+      for (const [id, view] of browserTabs) {
+        if (state.viewers[id]?.url === undefined) {
+          view.dispose();
+          browserTabs.delete(id);
+        }
+      }
       const started = performance.now();
       render();
+      scheduleSlots();
       const ms = performance.now() - started;
       if (ms >= SLOW_RENDER_MS) report('slow render', { ms: Math.round(ms), terminals: Object.keys(state.terminals).length });
       if (pendingSwitch?.shown()) {
@@ -1709,6 +1768,7 @@ function applySettings(next: Settings): void {
   // A zoom not saved yet is newer than the one in saved settings.
   settings = zoomSave ? { ...next, zoom: settings.zoom } : next;
   keymap = new Keymap(platform, settings.keybindings);
+  senju.browserKeys(keymap.chords());
   applyTheme(resolveTheme(settings));
   for (const view of terminals.values()) view.applySettings(settings);
   for (const [id, view] of viewers) view.setZoom(settings.zoom + tabZoom(id));
@@ -1778,6 +1838,13 @@ async function main(): Promise<void> {
   tip($('open-settings'), 'Settings', 'openSettings');
   window.addEventListener('keydown', (e) => {
     if (!editing) handleKey(e);
+  });
+  watchBrowserSlots({
+    focused: focusTabPane,
+    // A shortcut of the app pressed in a page.
+    key: (_id, chord) => {
+      handleKey(new KeyboardEvent('keydown', { code: chord.code, ctrlKey: chord.ctrl, shiftKey: chord.shift, altKey: chord.alt, metaKey: chord.meta }));
+    },
   });
 
   senju.onMessage((msg) => onMessage(msg as UiMessage));

@@ -246,22 +246,28 @@ describe('the senju command', () => {
 
   it('serves the MCP tools', async () => {
     const shown: unknown[] = [];
-    const show = async (request: unknown) => {
-      shown.push(request);
-      return { viewerId: 'v1' };
+    const host = {
+      show: async (request: unknown) => {
+        shown.push(request);
+        return { viewerId: 'v1' };
+      },
+      browser: async () => ({ text: '' }),
     };
-    const init = (await handleMcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }, show, '1')) as { result: { protocolVersion: string } };
+    const init = (await handleMcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }, host, '1')) as { result: { protocolVersion: string } };
     expect(init.result.protocolVersion).toBe('2025-03-26');
-    expect(await handleMcp({ jsonrpc: '2.0', method: 'notifications/initialized' }, show, '1')).toBeNull();
-    const call = (await handleMcp({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'show_file', arguments: { path: 'a.md', window: true } } }, show, '1')) as {
+    expect(await handleMcp({ jsonrpc: '2.0', method: 'notifications/initialized' }, host, '1')).toBeNull();
+    const call = (await handleMcp({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'show_file', arguments: { path: 'a.md', window: true } } }, host, '1')) as {
       result: { isError?: boolean };
     };
     expect(call.result).toEqual({ content: [{ type: 'text', text: 'a.md is shown in a Senju tab, id v1.' }] });
     expect(shown).toEqual([{ file: 'a.md', format: undefined, name: undefined, window: true, id: undefined }]);
-    const failed = (await handleMcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'show_content', arguments: { content: 'x' } } }, async () => {
-      throw new Error('Run senju in a terminal of Senju.');
+    const failed = (await handleMcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'show_content', arguments: { content: 'x' } } }, {
+      ...host,
+      show: async () => {
+        throw new Error('Run senju in a terminal of Senju.');
+      },
     }, '1')) as { result: { isError: boolean; content: { text: string }[] } };
     expect(failed.result).toMatchObject({ isError: true, content: [{ text: 'Run senju in a terminal of Senju.' }] });
-    expect(await handleMcp({ jsonrpc: '2.0', id: 4, method: 'resources/list' }, show, '1')).toMatchObject({ error: { code: -32601 } });
+    expect(await handleMcp({ jsonrpc: '2.0', id: 4, method: 'resources/list' }, host, '1')).toMatchObject({ error: { code: -32601 } });
   });
 });

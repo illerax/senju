@@ -28,6 +28,7 @@ import { agentProfile } from './agent-profile';
 import { addTokens, type AgentProfile, type AgentSessionFile, type AgentUsage, type UsageDetails } from '../shared/usage';
 import { panes, tabIds } from '../shared/layout';
 import { GitTracker } from './git';
+import { browserOps, normalizeUrl, type BrowserArgs, type BrowserOp, type BrowserResult } from '../shared/browser';
 import type { GitStatus } from '../shared/git';
 
 const POLL_MS = 1000;
@@ -83,6 +84,8 @@ class Client {
   private pendingData = new Map<string, string>();
   private flushTimer: NodeJS.Timeout | null = null;
   readonly detach = new Map<string, () => void>();
+  /** A window of the app (it said hello), rather than the `senju` command. */
+  ui = false;
 
   constructor(
     readonly socket: net.Socket,
@@ -541,6 +544,115 @@ class Daemon {
       this.viewerReads.set(key, read);
     }
     return read;
+  }
+
+  // --- browser tabs ---
+
+  /** Browser ops the windows are carrying out, by request id: who asked, and the windows that have not answered. */
+  private readonly browserRequests = new Map<string, { client: Client; waiting: Set<Client>; timer: NodeJS.Timeout; viewerId: string; terminalId: string }>();
+  /** The browser tab each terminal used last, which its ops go to by default. */
+  private readonly lastBrowser = new Map<string, string>();
+
+  /** An op on a browser tab, from the `senju` command or its MCP server in a terminal. */
+  private browser(client: Client, msg: Extract<ClientMessage, { type: 'browser' }>): void {
+    const fail = (message: string) => client.send({ type: 'error', message });
+    if (msg.protocol !== PROTOCOL_VERSION) return fail('This senju command belongs to another version of Senju: run it in a new terminal.');
+    const terminalId = String(msg.terminalId ?? '');
+    if (!this.state.terminals[terminalId]) return fail('Run senju in a terminal of Senju.');
+    const op = msg.op;
+    if (!browserOps.includes(op)) return fail(`Unknown browser op ${String(op)}.`);
+    const args: BrowserArgs = msg.args && typeof msg.args === 'object' ? msg.args : {};
+    const id = typeof msg.id === 'string' && msg.id ? msg.id : undefined;
+    const tabs = Object.values(this.state.viewers).filter((v) => v.url !== undefined);
+    if (op === 'list') {
+      const last = this.browserTarget(terminalId);
+      const lines = tabs.map((v) => {
+        const marks = [typeof last === 'object' && last.id === v.id && 'used last', v.source === terminalId && 'opened by this terminal', v.window && 'own window'].filter(Boolean);
+        return `${v.id}  ${v.title || '(no title)'} — ${v.url}${marks.length ? `  [${marks.join(', ')}]` : ''}`;
+      });
+      return client.send({ type: 'browserResult', result: { text: lines.length ? lines.join('\n') : 'No browser tabs are open.' } });
+    }
+    if (op === 'open') {
+      const url = typeof args.url === 'string' && args.url.trim() ? normalizeUrl(args.url, process.platform) : null;
+      if (!url) return fail('Give the address to open.');
+      const name = typeof args.name === 'string' && args.name.trim() ? args.name.trim() : undefined;
+      const reuse = id ? this.browserTarget(terminalId, id) : args.newTab ? undefined : this.browserTarget(terminalId);
+      if (id && typeof reuse === 'string') return fail(reuse);
+      if (reuse && typeof reuse !== 'string') {
+        showViewer(this.state, terminalId, { id: reuse.id, file: '', name }, reuse);
+        this.changed();
+        return this.forwardBrowser(client, terminalId, reuse.id, 'navigate', { url });
+      }
+      const viewer: ViewerState = { id: newId(), file: '', url, name, window: args.window === true || undefined };
+      if (!showViewer(this.state, terminalId, viewer)) return fail('The terminal has no tab to open the browser next to.');
+      log(`browser ${viewer.id} opened by ${terminalId}`);
+      this.changed();
+      return this.forwardBrowser(client, terminalId, viewer.id, 'wait', {});
+    }
+    const target = this.browserTarget(terminalId, id);
+    if (!target || typeof target === 'string') return fail(target ?? 'This terminal has no browser tab.');
+    if (op === 'close') {
+      this.handleAction(target.window ? { type: 'closeViewer', viewerId: target.id } : { type: 'closeTab', terminalId: target.id });
+      return client.send({ type: 'browserResult', result: { text: `Closed the browser tab ${target.id}.`, id: target.id } });
+    }
+    this.forwardBrowser(client, terminalId, target.id, op, args);
+  }
+
+  /**
+   * The browser tab an op goes to: the one named, else the one the terminal
+   * used last, else the last one it opened, else the only one in its
+   * workspace. A string says why there is none.
+   */
+  private browserTarget(terminalId: string, id?: string): ViewerState | string | undefined {
+    const viewers = this.state.viewers;
+    if (id) return viewers[id]?.url !== undefined ? viewers[id] : `There is no browser tab ${id}: list them with browser_list (senju browser list).`;
+    const last = viewers[this.lastBrowser.get(terminalId) ?? ''];
+    if (last?.url !== undefined) return last;
+    const tabs = Object.values(viewers).filter((v) => v.url !== undefined);
+    const own = tabs.filter((v) => v.source === terminalId).at(-1);
+    if (own) return own;
+    const workspace = findTab(this.state, terminalId)?.workspace;
+    const near = tabs.filter((v) => workspace && findTab(this.state, v.id)?.workspace === workspace);
+    if (near.length === 1) return near[0];
+    return 'This terminal has no browser tab: open one with browser_open (senju browser open URL), or name one from browser_list.';
+  }
+
+  /** Sends an op to the windows; the one that has the tab's page answers. */
+  private forwardBrowser(client: Client, terminalId: string, viewerId: string, op: BrowserOp, args: BrowserArgs): void {
+    this.lastBrowser.set(terminalId, viewerId);
+    const windows = [...this.clients].filter((c) => c.ui);
+    if (!windows.length) {
+      const text = op === 'wait' ? `Opened the browser tab ${viewerId}; its page loads once a window of Senju is open.` : null;
+      if (text) return client.send({ type: 'browserResult', result: { text, id: viewerId } });
+      return client.send({ type: 'error', message: "No window of Senju is open, and the browser's pages live in its windows: open Senju and try again." });
+    }
+    const requestId = newId();
+    const seconds = op === 'wait' ? Math.min(Math.max(Number(args.timeout) || 10, 1), 120) : 60;
+    const timer = setTimeout(() => this.finishBrowser(requestId, { error: 'The browser did not answer in time.' }), (seconds + 30) * 1000);
+    this.browserRequests.set(requestId, { client, waiting: new Set(windows), timer, viewerId, terminalId });
+    for (const window of windows) window.send({ type: 'browserCommand', requestId, viewerId, op, args });
+  }
+
+  private browserDone(from: Client, msg: Extract<ClientMessage, { type: 'browserDone' }>): void {
+    const request = this.browserRequests.get(String(msg.requestId));
+    if (!request) return;
+    if (msg.missing) {
+      request.waiting.delete(from);
+      if (!request.waiting.size) this.finishBrowser(String(msg.requestId), { error: 'The browser tab is not open in a window of Senju.' });
+      return;
+    }
+    this.finishBrowser(String(msg.requestId), msg.error ? { error: String(msg.error) } : { result: msg.result ?? { text: 'Done.' } });
+  }
+
+  /** Answers the command that asked; null when it went away. */
+  private finishBrowser(requestId: string, outcome: { result?: BrowserResult; error?: string } | null): void {
+    const request = this.browserRequests.get(requestId);
+    if (!request) return;
+    clearTimeout(request.timer);
+    this.browserRequests.delete(requestId);
+    if (!outcome) return;
+    if (outcome.error !== undefined) request.client.send({ type: 'error', message: outcome.error });
+    else request.client.send({ type: 'browserResult', result: { ...(outcome.result as BrowserResult), id: request.viewerId } });
   }
 
   /** Groups closed to disk, newest first. */
@@ -1048,11 +1160,16 @@ class Daemon {
   private onClose(client: Client): void {
     for (const detach of client.detach.values()) detach();
     this.clients.delete(client);
+    for (const [requestId, request] of this.browserRequests) {
+      if (request.client === client) this.finishBrowser(requestId, null);
+      else if (request.waiting.delete(client) && !request.waiting.size) this.finishBrowser(requestId, { error: 'The window with the browser tab closed.' });
+    }
   }
 
   private onMessage(client: Client, msg: ClientMessage): void {
     switch (msg.type) {
       case 'hello':
+        client.ui = true;
         client.send({ type: 'hello', protocol: PROTOCOL_VERSION, pid: process.pid, build: BUILD_ID });
         client.send({ type: 'state', state: this.viewState() });
         break;
@@ -1115,6 +1232,12 @@ class Daemon {
         void this.readViewer(viewerId, known).then((content) => client.send({ type: 'viewer', viewerId, content: content ?? undefined }));
         break;
       }
+      case 'browser':
+        this.browser(client, msg);
+        break;
+      case 'browserDone':
+        this.browserDone(client, msg);
+        break;
       case 'shutdown':
         void this.shutdown(true);
         break;

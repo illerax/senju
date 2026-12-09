@@ -411,7 +411,8 @@ mcp.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initi
 rpc(2, 'tools/list', {});
 rpc(3, 'tools/call', { name: 'show_content', arguments: { content: 'a,b\n1,2\n', format: 'csv', name: 'table' } });
 check(await waitFor(() => replies.length === 3), 'the MCP server answers');
-check(replies[1].result?.tools?.map((t) => t.name).join() === 'show_file,show_content', 'the MCP server lists its tools');
+const toolNames = replies[1].result?.tools?.map((t) => t.name) ?? [];
+check(toolNames.slice(0, 2).join() === 'show_file,show_content' && toolNames.includes('browser_open') && toolNames.includes('browser_snapshot'), 'the MCP server lists its tools');
 check(!replies[2].result?.isError && viewerIds().some((id) => c.state.viewers[id].name === 'table'), 'an MCP tool call shows content');
 rpc(4, 'tools/call', { name: 'show_file', arguments: { path: path.join(work, 'missing.md') } });
 check(await waitFor(() => replies[3]?.result?.isError && replies[3].result.content[0].text.includes('does not exist')), 'a missing file is reported to the agent');

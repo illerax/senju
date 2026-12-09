@@ -5,6 +5,7 @@ import type { AppState, UiState } from './types';
 import type { GitDetails } from './git';
 import type { UsageDetails } from './usage';
 import type { ViewerContent } from './viewer';
+import type { BrowserArgs, BrowserOp, BrowserResult } from './browser';
 
 /** Bump when messages change incompatibly; a UI replaces a daemon with another version. */
 export const PROTOCOL_VERSION = 5;
@@ -66,6 +67,10 @@ export type Action =
   | { type: 'dockViewer'; viewerId: string }
   /** Closes a viewer shown in a window of its own. */
   | { type: 'closeViewer'; viewerId: string }
+  /** Opens a browser tab: in a pane, or next to a tab (a page opening a window). */
+  | { type: 'openBrowser'; url: string; paneId?: string; nextTo?: string }
+  /** The window showing a browser tab reports where its page went, to open it there after a restart. */
+  | { type: 'browserPage'; viewerId: string; url: string; title?: string }
   | { type: 'runPending'; terminalId: string }
   | { type: 'dismissPending'; terminalId: string }
   | { type: 'setUi'; windowId: string; ui: UiState };
@@ -91,6 +96,14 @@ export type ClientMessage =
   | { type: 'show'; protocol: number; terminalId: string; file?: string; content?: string; format?: string; name?: string; window?: boolean; id?: string }
   /** Asks for a viewer's file; `known` is the mtime the window has, answered with no content when it is still current. */
   | { type: 'readViewer'; viewerId: string; known?: number }
+  /**
+   * From the `senju` command or its MCP server: does something with a browser
+   * tab of the calling terminal (`id`, else the one it used last). Answered
+   * with `browserResult` or `error`; sent without a hello, like `show`.
+   */
+  | { type: 'browser'; protocol: number; terminalId: string; op: BrowserOp; args: BrowserArgs; id?: string }
+  /** A window's answer to `browserCommand`; `missing` when it has no page for the tab. */
+  | { type: 'browserDone'; requestId: string; result?: BrowserResult; error?: string; missing?: boolean }
   /** Saves state and stops the daemon together with all terminal processes; they are restored on next start. */
   | { type: 'shutdown' };
 
@@ -109,4 +122,8 @@ export type DaemonMessage =
   | { type: 'shown'; viewerId: string; updated?: boolean }
   /** A viewer's file; no content when it has not changed since `known`. */
   | { type: 'viewer'; viewerId: string; content?: ViewerContent }
+  /** What a browser op did, for the command that asked. */
+  | { type: 'browserResult'; result: BrowserResult }
+  /** Asks the windows to carry out a browser op on a tab's page; answered with `browserDone`. */
+  | { type: 'browserCommand'; requestId: string; viewerId: string; op: BrowserOp; args: BrowserArgs }
   | { type: 'error'; message: string };

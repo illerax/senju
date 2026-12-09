@@ -1,5 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { UpdateAction, UpdateStatus } from '../shared/update';
+import type { BrowserControl, BrowserMenuRequest, BrowserSlot, BrowserStatus } from '../shared/browser';
+
+type KeyChord = { code: string; ctrl: boolean; shift: boolean; alt: boolean; meta: boolean };
 
 
 const api = {
@@ -46,6 +49,26 @@ const api = {
   },
   onUpdate: (callback: (status: UpdateStatus) => void) => {
     ipcRenderer.on('update', (_e, status) => callback(status));
+  },
+  // Browser tabs (src/main/browsers.ts).
+  browserSlots: (slots: Record<string, BrowserSlot>) => ipcRenderer.send('browserSlots', slots),
+  browserKeys: (keys: KeyChord[]) => ipcRenderer.send('browserKeys', keys),
+  browserControl: (viewerId: string, control: BrowserControl) => ipcRenderer.send('browserControl', viewerId, control),
+  browserStatus: (viewerId: string) => ipcRenderer.invoke('browserStatus', viewerId) as Promise<BrowserStatus | null>,
+  onBrowser: (handlers: {
+    status: (viewerId: string, status: BrowserStatus) => void;
+    frozen: (viewerId: string, image: string | null) => void;
+    focused: (viewerId: string) => void;
+    key: (viewerId: string, chord: KeyChord) => void;
+    address: (viewerId: string) => void;
+    menu: (request: BrowserMenuRequest) => void;
+  }) => {
+    ipcRenderer.on('browserStatus', (_e, viewerId, status) => handlers.status(viewerId, status));
+    ipcRenderer.on('browserFrozen', (_e, viewerId, image) => handlers.frozen(viewerId, image));
+    ipcRenderer.on('browserFocused', (_e, viewerId) => handlers.focused(viewerId));
+    ipcRenderer.on('browserKey', (_e, viewerId, chord) => handlers.key(viewerId, chord));
+    ipcRenderer.on('browserAddress', (_e, viewerId) => handlers.address(viewerId));
+    ipcRenderer.on('browserMenu', (_e, request) => handlers.menu(request));
   },
 };
 

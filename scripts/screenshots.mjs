@@ -87,7 +87,7 @@ fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ shell: '/bin
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const app = await _electron.launch({ args: ['--no-sandbox', '.'], env: { ...process.env, NPM_CONFIG_UPDATE_NOTIFIER: 'false', HOME: home, SENJU_HOME: home, XDG_RUNTIME_DIR: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude') } });
 const page = await app.firstWindow();
-await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 900));
+await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0].setContentSize(1440, 900));
 await page.waitForSelector('.empty');
 const act = (a) => page.evaluate((a) => window.senju.send({ type: 'action', action: a }), a);
 const state = () => page.evaluate(() => window.senju.state());

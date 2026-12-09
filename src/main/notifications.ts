@@ -1,13 +1,15 @@
 // System notifications about agents that need the user, and the count of
 // them on the app icon and the taskbar.
 
-import { app, BrowserWindow, Notification } from 'electron';
+import { app, Notification } from 'electron';
+import type { UiWindow } from './ui-window';
 
 const shown = new Map<string, Notification>();
 
 /** Shows a notification for a terminal, replacing its earlier one; a click brings the window to that terminal. */
-export function notify(win: BrowserWindow | null, terminalId: string, title: string, body: string): void {
-  if (!win || win.isDestroyed() || !Notification.isSupported()) return;
+export function notify(ui: UiWindow | null, terminalId: string, title: string, body: string): void {
+  const win = ui?.window;
+  if (!ui || !win || win.isDestroyed() || !Notification.isSupported()) return;
   shown.get(terminalId)?.close();
   const notification = new Notification({ title, body });
   notification.on('click', () => {
@@ -15,7 +17,7 @@ export function notify(win: BrowserWindow | null, terminalId: string, title: str
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
-    win.webContents.send('notificationClick', terminalId);
+    ui.webContents.send('notificationClick', terminalId);
   });
   notification.on('close', () => {
     if (shown.get(terminalId) === notification) shown.delete(terminalId);
@@ -33,7 +35,8 @@ export function clearNotification(terminalId: string): void {
 }
 
 /** The number of agents that need the user, on the dock icon (macOS) or the launcher entry (Linux, where supported). */
-export function setBadge(win: BrowserWindow | null, count: number): void {
+export function setBadge(ui: UiWindow | null, count: number): void {
+  const win = ui?.window;
   app.setBadgeCount(count);
   if (count === 0 && win && !win.isDestroyed()) win.flashFrame(false);
 }

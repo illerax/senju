@@ -46,6 +46,7 @@ Close the window, crash it, update it or reboot the computer: the layout, the ta
 - An agent shows you a report, a plan, data, a page or an image in a tab next to its terminal: Markdown as a document, JSON and YAML as trees you can fold, CSV as a table, HTML with its scripts running but nothing loaded from the network, images, and code highlighted by language. The tab reloads whenever the file changes, so an agent can keep improving what you look at, wherever you moved the tab. [How agents use it](#viewers).
 - Claude Code gets the tools for this automatically, through Senju's MCP server in the plugin it already loads. Any other agent, and you, use the `senju` command that every terminal of Senju has: `senju open report.md`, or `… | senju show -f json`.
 - Open any file yourself with Ctrl+Shift+P (Cmd+O) or **Open File…** in a terminal's menu, move a viewer to a window of its own with the button in its bar, and back to its tab or to another window from there.
+- **A browser in a tab.** Open a web page next to your terminals with Ctrl+Shift+L (Cmd+Shift+L) or **New Browser Tab** in a terminal's menu: the dev server you just started, documentation, a dashboard. Agents drive it too, as a person would: they open pages, read them, click, type, take screenshots and read the console, so they can check the web app they are building in front of you. [Browser tabs](#browser-tabs).
 
 **Never lose a session**
 
@@ -140,7 +141,7 @@ Create a group with **+** at the top of the sidebar; it starts in your home fold
 - Ctrl+Shift+F (Cmd+F on macOS) or **Find…** in a terminal's context menu searches the tab's whole scrollback, starting from the selected text. Every match is highlighted; Enter and Shift+Enter step through them, **Aa** matches case, **.\*** takes a regular expression, and Escape closes the search.
 - Ctrl+Shift+Y or Ctrl+Shift+Space (Cmd+Shift+Space on macOS) or **Copy Mode** in a terminal's context menu selects and copies text with the keyboard alone, from the screen or the scrollback. A cursor appears; a bar at the bottom of the terminal lists the keys, as you set them. By default: h j k l or the arrows move, w and b go by words, 0 and $ (Home, End) to the ends of a line, PageUp and PageDown by pages, g and G to the top and the bottom. v starts selecting, V selects whole lines, / finds text and n and N step through the matches. y or Enter copies the selection, or the cursor's line without one, and leaves copy mode; Escape or q leaves without copying. No key reaches the program in the terminal meanwhile, so an agent's output can be copied while it works.
 - Exiting a shell closes its tab; the last tab closes its pane, and the last pane its workspace.
-- A tab can also be a [viewer](#viewers) of a file: renamed, moved, zoomed and closed like a terminal's tab.
+- A tab can also be a [viewer](#viewers) of a file or a [browser](#browser-tabs): renamed, moved, zoomed and closed like a terminal's tab.
 
 Closing the last window only closes the UI: every terminal keeps running and is there, in every window, when you open Senju again. To stop everything, use **Quit and stop all processes** at the bottom of the settings; the next start restores the terminals as after a reboot. **Restart background service** in **Settings → About** stops the service and starts it again right away, for when it misbehaves or still runs an older build; terminals come back the same way.
 
@@ -165,6 +166,7 @@ Change any of them in **Settings → Keyboard Shortcuts** (the gear at the botto
 | New terminal tab | Ctrl+Shift+T | Cmd+T |
 | Close tab | Ctrl+Shift+W | Cmd+W |
 | Open a file in a viewer tab | Ctrl+Shift+P | Cmd+O |
+| New browser tab | Ctrl+Shift+L | Cmd+Shift+L |
 | Rename tab | Ctrl+Shift+R | Cmd+Shift+R |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab | Ctrl+Tab, Cmd+Shift+] / [ |
 | Tab 1–9 | Ctrl+Shift+1…9 | Cmd+1…9 |
@@ -209,6 +211,26 @@ senju open --window chart.html       # in a window of its own
 `--format` (`-f`) takes `markdown`, `json`, `yaml`, `html`, `csv`, `image`, `text` or a language such as `python` or `diff`; without it, the extension tells. Content that is piped in is kept by Senju until its tab is closed, and goes with a closed or exported group. Content shown again with the same `--name` from the same terminal replaces what that tab shows instead of opening another, so an agent can update a report it never wrote to a file.
 
 Claude Code gets the same as MCP tools, `show_file` and `show_content`, from the plugin Senju passes to it, so asking it to "show the report in Senju" is enough. Each call answers with the tab's id; passing it back as `id`, or using the same `name`, updates that tab in whatever pane or window you moved it to. Other agents can run the command, or `senju mcp` as an MCP server over stdio: add it to the agent's MCP configuration (Codex: `codex mcp add senju -- senju mcp`, Antigravity CLI: `agy mcp add senju senju mcp`), or tell it about the command in its instructions (`AGENTS.md`). The tools only work in terminals of Senju; elsewhere they say so.
+
+### Browser tabs
+
+A browser tab shows a web page, a local file (`file://…`) or anything on `localhost`. Its bar has back, forward, reload, the address (type an address, `localhost:3000`, or words to search for; Ctrl+L or Cmd+L in the page goes there), the page's developer tools (F12) and the button that moves it to a window of its own. Its tab is named after the page. Right-click in the page for its menu: open a link in another tab or in your system browser, copy, inspect. Links that open a new window open as a new tab next to it. The page stays alive while you look at other tabs and workspaces, and Senju reopens the same address after a restart. Browser tabs share their cookies and storage with each other, apart from the rest of the app, so you can sign in to a site once for your agents. Pages cannot reach Senju, your terminals or your files beyond what they load themselves; they get no camera, microphone, location or notifications.
+
+**Agents** drive browser tabs with real mouse and keyboard input. Claude Code gets MCP tools for it from the same plugin; other agents can run `senju mcp` (see [Viewers](#viewers)) or the command:
+
+```sh
+senju browser open localhost:3000   # opens a tab next to this terminal (or reuses its last one)
+senju browser snapshot              # the page as text: headings, text, and elements with refs like [e12]
+senju browser click e12             # or a CSS selector
+senju browser type "ann@example.com" --ref e7 --submit
+senju browser press Escape
+senju browser screenshot shot.png   # --full for the whole page
+senju browser console               # console messages and failed loads
+senju browser eval "document.title"
+senju browser help                  # every op
+```
+
+The MCP tools are the same ops: `browser_open`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_press`, `browser_select`, `browser_hover`, `browser_scroll`, `browser_wait`, `browser_screenshot`, `browser_eval`, `browser_console`, `browser_navigate`, `browser_list` and `browser_close`. Ops go to the tab the terminal used last, or the one named by `id` (`--id`), so several agents can each work in their own tab. They work while the tab is out of view; the page needs a window of Senju to be open.
 
 ### Context and tokens
 
@@ -350,6 +372,7 @@ npm run typecheck
 npm test             # unit tests
 npm run test:daemon  # end-to-end test of the background service: terminals, jobs, agents, restore
 npm run test:ui      # drives the app with Playwright and saves screenshots to ui-smoke/
+npm run test:browser # browser tabs: what agents do in a page, out of view, after a restart
 npm run test:perf    # keystroke latency under heavy output, switching times, a load of agents
 npm run test:network # a network share and an update server on a bad connection (Linux, needs fusermount3)
 npm run screenshots  # regenerates the README screenshots in docs/screenshots/
@@ -363,7 +386,7 @@ The UI tests and the screenshots open windows that take the keyboard focus, so w
 The code is split by process:
 
 - `src/daemon` — the background service: owns the pseudo terminals (node-pty), mirrors each into a headless xterm for scrollback, tracks folders, programs and agent sessions, and saves the state.
-- `src/main` — the Electron main process: starts or connects to the service, opens the windows and sends each the output of its own terminals, opens viewers in windows of their own, shows notifications and installs updates.
+- `src/main` — the Electron main process: starts or connects to the service, opens the windows and sends each the output of its own terminals, opens viewers in windows of their own, keeps the pages of browser tabs and carries out what agents do in them, shows notifications and installs updates.
 - `src/renderer` — the UI: sidebar, pane layout, tabs, xterm.js terminals, settings, menus and dialogs.
 - `src/cli` — the `senju` command and its MCP server, run in terminals with Electron as Node.
 - `src/shared` — state types, the protocol, layout operations, commands, settings and themes.

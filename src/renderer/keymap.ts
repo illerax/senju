@@ -141,6 +141,11 @@ export class Keymap {
     return hit?.command ?? null;
   }
 
+  /** The keys of every shortcut of a scope, for pages that must leave them to the app. */
+  chords(scope: CommandScope = 'app'): Chord[] {
+    return this.bindings.filter((b) => b.scope === scope).map((b) => ({ ...b.chord }));
+  }
+
   /** All shortcuts of a command. */
   shortcuts(command: Command): string[] {
     return this.byCommand.get(command) ?? [];
