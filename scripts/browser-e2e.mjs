@@ -202,7 +202,8 @@ try {
 
   // The app restarts while the daemon keeps running: the page opens again where it was.
   const exitedOnce = new Promise((r) => app.process().once('exit', r));
-  await app.evaluate(({ app }) => app.quit());
+  // The app may be gone before Playwright hears back.
+  await app.evaluate(({ app }) => app.quit()).catch(() => {});
   await exitedOnce;
   app = await _electron.launch({ args: [...flags, '.'], env });
   page = await uiPage(app);
@@ -216,9 +217,15 @@ try {
 } catch (err) {
   report('browser e2e', false, err.stack);
 } finally {
-  const exited = new Promise((r) => app.process().once('exit', r));
-  await page.evaluate(() => window.senju.stopAll()).catch(() => {});
-  await Promise.race([exited, sleep(10_000)]);
+  // The app first, as it would start the daemon again; then the daemon, which left running would keep the output of whatever ran this test open.
+  if (app.process().exitCode === null) {
+    const exited = new Promise((r) => app.process().once('exit', r));
+    await Promise.race([app.evaluate(({ app }) => app.quit()).catch(() => {}), sleep(5000)]);
+    await Promise.race([exited, sleep(10_000)]);
+    if (app.process().exitCode === null) app.process().kill();
+  }
+  await daemon({ type: 'shutdown' }, () => undefined, 3000).catch(() => {});
+  await sleep(2000);
   server.close();
   fs.rmSync(home, { recursive: true, force: true });
 }
