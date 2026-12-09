@@ -24,6 +24,10 @@ const paths = {
   dock: '<path d="M6.5 13.5h-3a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v3"/><path d="M14 9H9v5M9 9l5 5"/>',
   code: '<path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5"/>',
   branch: '<circle cx="5" cy="3.75" r="1.5"/><circle cx="5" cy="12.25" r="1.5"/><circle cx="11" cy="5.25" r="1.5"/><path d="M5 5.25v5.5M11 6.75c0 2.75-6 1.75-6 4"/>',
+  back: '<path d="M9.75 3.5L5.25 8l4.5 4.5"/>',
+  forward: '<path d="M6.25 3.5L10.75 8l-4.5 4.5"/>',
+  reload: '<path d="M13 8a5 5 0 1 1-1.5-3.55"/><path d="M12.75 2.25v2.5h-2.5"/>',
+  globe: '<circle cx="8" cy="8" r="5.75"/><path d="M2.25 8h11.5M8 2.25c1.5 1.6 2.3 3.5 2.3 5.75S9.5 12.15 8 13.75M8 2.25C6.5 3.85 5.7 5.75 5.7 8s.8 4.15 2.3 5.75"/>',
   more: '<circle cx="3.5" cy="8" r="0.75" fill="currentColor"/><circle cx="8" cy="8" r="0.75" fill="currentColor"/><circle cx="12.5" cy="8" r="0.75" fill="currentColor"/>',
 } as const;
 

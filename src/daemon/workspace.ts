@@ -193,9 +193,9 @@ export function closeTab(state: AppState, tabId: string, effects: Effects): void
  */
 export function shownBefore(state: AppState, terminalId: string, asked: ViewerState, id?: string): ViewerState | undefined {
   const named = id ? state.viewers[id] : undefined;
-  if (named && !!named.owned === !!asked.owned) return named;
+  if (named && named.url === undefined && !!named.owned === !!asked.owned) return named;
   return Object.values(state.viewers).find((v) =>
-    asked.owned ? v.owned && !!asked.name && v.source === terminalId && v.name === asked.name : !v.owned && v.file === asked.file,
+    v.url !== undefined ? false : asked.owned ? v.owned && !!asked.name && v.source === terminalId && v.name === asked.name : !v.owned && v.file === asked.file,
   );
 }
 
@@ -497,6 +497,30 @@ function apply(state: AppState, action: Action, home: string): Effects {
       state.viewers[id] = { id, file: action.file };
       addTab(found.workspace, action.paneId, id);
       focus(state, found.group, found.workspace, action.paneId);
+      break;
+    }
+    case 'openBrowser': {
+      const id = newId();
+      const viewer: ViewerState = { id, file: '', url: String(action.url) };
+      const near = action.nextTo ? state.viewers[action.nextTo] : undefined;
+      const found = action.nextTo ? findTab(state, action.nextTo) : action.paneId ? findPane(state, action.paneId) : null;
+      if (near) viewer.source = near.source;
+      if (found) {
+        state.viewers[id] = viewer;
+        addTab(found.workspace, found.pane.id, id);
+        focus(state, found.group, found.workspace, found.pane.id);
+      } else if (near?.window) {
+        // Opened from a page in a window of its own: it gets one too.
+        viewer.window = true;
+        state.viewers[id] = viewer;
+      }
+      break;
+    }
+    case 'browserPage': {
+      const viewer = state.viewers[action.viewerId];
+      if (viewer?.url === undefined || typeof action.url !== 'string') break;
+      viewer.url = action.url.slice(0, 8192);
+      viewer.title = typeof action.title === 'string' && action.title.trim() ? action.title.trim().slice(0, 300) : undefined;
       break;
     }
     case 'popOutViewer': {

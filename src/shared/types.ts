@@ -133,8 +133,15 @@ export interface TerminalState {
  */
 export interface ViewerState {
   id: string;
-  /** Absolute path of the file shown. */
+  /** Absolute path of the file shown; empty for a browser tab. */
   file: string;
+  /**
+   * A browser tab (src/main/browsers.ts): the address of its page, as last
+   * reported by the window showing it, so it opens there again after a restart.
+   */
+  url?: string;
+  /** A browser tab's page title. */
+  title?: string;
   /**
    * Content an agent sent rather than a file of its own: Senju keeps it in a
    * folder of the viewer's (viewerDir) and deletes it with the viewer.

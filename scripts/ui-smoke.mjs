@@ -475,7 +475,7 @@ if (page2) {
 
 // Closing a window that is not the last moves its groups to the other one.
 const secondId = (await state()).windows[1].id;
-await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes(`window=${id}`))?.close(), secondId);
+await app.evaluate(({ BaseWindow }, id) => BaseWindow.getAllWindows().find((w) => w.contentView.children.some((v) => v.webContents?.getURL().includes(`window=${id}`)))?.close(), secondId);
 await sleep(1000);
 st = await state();
 report('closing a window hands its groups on', st.windows.length === 1 && app.windows().length === 1 && (await groupNames(page)).join() === 'scratch,senju');

@@ -6,7 +6,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, screen, shell, type MenuItemConstructorOptions } from 'electron';
+import { app, clipboard, dialog, ipcMain, Menu, screen, shell, type MenuItemConstructorOptions } from 'electron';
 import type { ClientMessage, DaemonMessage } from '../shared/protocol';
 import { BUILD_ID } from '../shared/build';
 import { paths } from '../shared/paths';
@@ -21,6 +21,9 @@ import { clearNotification, notify, setBadge } from './notifications';
 import type { UpdateAction } from '../shared/update';
 import { isCommand, run } from '../cli/run';
 import { registerViewerScheme, ViewerWindows } from './viewer-windows';
+import { createUiWindow, uiWindowOf, type UiWindow } from './ui-window';
+import { Browsers, type KeyChord } from './browsers';
+import type { BrowserControl, BrowserSlot } from '../shared/browser';
 
 const daemon = new DaemonClient(
   () => daemonLauncher(path.join(__dirname, 'daemon.js')),
@@ -40,20 +43,25 @@ const daemon = new DaemonClient(
 );
 const viewerWindows = new ViewerWindows(daemon, () => quitting, (viewerId) => {
   // A viewer back in a tab: its window comes forward to show it.
-  const window = windows.get(terminalWindows.get(viewerId) ?? '');
+  const window = windows.get(terminalWindows.get(viewerId) ?? '')?.window;
   if (window?.isMinimized()) window.restore();
   window?.focus();
 });
+/** Pages of browser tabs, kept in the window that has the tab. */
+const browsers = new Browsers(daemon, (viewerId) => {
+  if (lastState?.viewers[viewerId]?.window) return viewerWindows.windowOf(viewerId);
+  return windows.get(terminalWindows.get(viewerId) ?? '') ?? null;
+});
 /** Open windows by their id in the state. */
-const windows = new Map<string, BrowserWindow>();
+const windows = new Map<string, UiWindow>();
 /** Ids of open windows, the most recently focused last. */
 let focusOrder: string[] = [];
 /** Windows asked for with the window they were asked from, opened when the state has them. */
-const requested = new Map<string, BrowserWindow | null>();
+const requested = new Map<string, UiWindow | null>();
 /** The window showing each terminal, from the last state. */
 let terminalWindows = new Map<string, string>();
 /** Agents that need the user, counted by each window. */
-const badges = new Map<BrowserWindow, number>();
+const badges = new Map<UiWindow, number>();
 let lastState: AppState | null = null;
 let resolveFirstState: () => void;
 const firstState = new Promise<void>((resolve) => (resolveFirstState = resolve));
@@ -66,7 +74,7 @@ const updater = new Updater(
 );
 
 /** The window focused last, which a second start of the app brings forward. */
-function lastFocused(): BrowserWindow | null {
+function lastFocused(): UiWindow | null {
   return windows.get(focusOrder.at(-1) ?? '') ?? windows.values().next().value ?? null;
 }
 
@@ -90,33 +98,31 @@ function openWindows(): void {
 }
 
 /** A window asked for from `near` without saved bounds opens over it, a bit lower and to the right. */
-function createWindow(state: WindowState, near?: BrowserWindow | null): void {
+function createWindow(state: WindowState, near?: UiWindow | null): void {
   const windowId = state.id;
   const saved = state.ui.bounds;
   let lastBounds = saved;
-  const nearBounds = near && !near.isDestroyed() ? near.getNormalBounds() : null;
+  const nearBounds = near && !near.window.isDestroyed() ? near.window.getNormalBounds() : null;
   const bounds = saved && boundsVisible(saved) ? saved : nearBounds ? { ...nearBounds, x: nearBounds.x + 32, y: nearBounds.y + 32 } : { width: 1280, height: 800 };
-  const win = new BrowserWindow({
-    ...bounds,
-    minWidth: 480,
-    minHeight: 320,
-    title: 'Senju',
-    // macOS takes the icon from the app bundle.
-    icon: process.platform === 'darwin' ? undefined : path.join(__dirname, 'icon.png'),
-    backgroundColor: resolveTheme(loadSettings()).background,
-    show: false,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true,
-      sandbox: true,
-      nodeIntegration: false,
+  const background = resolveTheme(loadSettings()).background;
+  const ui = createUiWindow(
+    {
+      ...bounds,
+      minWidth: 480,
+      minHeight: 320,
+      title: 'Senju',
+      // macOS takes the icon from the app bundle.
+      icon: process.platform === 'darwin' ? undefined : path.join(__dirname, 'icon.png'),
+      backgroundColor: background,
     },
-  });
-  windows.set(windowId, win);
+    path.join(__dirname, 'preload.js'),
+    background,
+  );
+  const win = ui.window;
+  windows.set(windowId, ui);
   focusOrder.push(windowId);
   if (saved?.maximized) win.maximize();
-  win.once('ready-to-show', () => win.show());
-  void win.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: { window: windowId } });
+  void ui.webContents.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: { window: windowId } });
 
   let timer: NodeJS.Timeout | null = null;
   const saveBounds = () => {
@@ -148,24 +154,24 @@ function createWindow(state: WindowState, near?: BrowserWindow | null): void {
       app.quit();
     }
     focusOrder = focusOrder.filter((id) => id !== windowId);
-    badges.delete(win);
+    badges.delete(ui);
     updateBadge();
   });
-  watchWindow(win);
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  watchWindow(ui);
+  ui.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  ui.webContents.on('will-navigate', (e) => e.preventDefault());
 }
 
 /** A visible window that sent no heartbeat (perf-monitor.ts) for this long is hung. */
 const HUNG_MS = 5000;
 
 /** Logs a window that stops responding, even one that never recovers, and why its renderer process ended. */
-function watchWindow(window: BrowserWindow): void {
+function watchWindow({ window, webContents }: UiWindow): void {
   let alive = Date.now();
   let visible = true;
   let hungSince = 0;
   const onAlive = (e: Electron.IpcMainEvent, isVisible: boolean) => {
-    if (e.sender !== window.webContents) return;
+    if (e.sender !== webContents) return;
     if (hungSince) diagnose('main', 'window responding again', { afterMs: Date.now() - hungSince });
     alive = Date.now();
     visible = isVisible;
@@ -186,15 +192,15 @@ function watchWindow(window: BrowserWindow): void {
     clearInterval(timer);
     ipcMain.off('alive', onAlive);
   });
-  window.webContents.on('render-process-gone', (_e, details) => {
+  webContents.on('render-process-gone', (_e, details) => {
     if (details.reason !== 'clean-exit') diagnose('main', 'window process gone', { ...details });
   });
-  window.webContents.on('preload-error', (_e, _path, error) => diagnoseError('main', 'preload error', error));
+  webContents.on('preload-error', (_e, _path, error) => diagnoseError('main', 'preload error', error));
 }
 
 /** The start entry of the main process: the app, the system and what draws the window. */
 /** Asks the daemon for a new window, optionally taking a group or a tab; it opens when the state has it. */
-function newWindow(from: BrowserWindow | null, take: { groupId?: string; tabId?: string } = {}): void {
+function newWindow(from: UiWindow | null, take: { groupId?: string; tabId?: string } = {}): void {
   const windowId = crypto.randomUUID().replace(/-/g, '').slice(0, 12);
   requested.set(windowId, from);
   daemon.send({ type: 'action', action: { type: 'createWindow', windowId, ...take } });
@@ -264,6 +270,20 @@ function registerIpc(): void {
     daemon.send(msg);
   });
   ipcMain.handle('settings', () => loadSettings());
+  // Browser tabs (browsers.ts): where windows show pages, the app's shortcuts pages must leave alone, and what the user does with a page.
+  ipcMain.on('browserSlots', (e, slots: Record<string, BrowserSlot>) => {
+    const clean: Record<string, BrowserSlot> = {};
+    for (const [id, slot] of Object.entries(slots ?? {})) {
+      const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+      if (slot) clean[String(id)] = { x: n(slot.x), y: n(slot.y), width: n(slot.width), height: n(slot.height), covered: slot.covered === true };
+    }
+    browsers.setSlots(e.sender, clean);
+  });
+  ipcMain.on('browserKeys', (e, keys: KeyChord[]) => browsers.setKeys(e.sender, Array.isArray(keys) ? keys : []));
+  ipcMain.on('browserControl', (_e, viewerId: string, control: BrowserControl) => {
+    if (control && typeof control === 'object') browsers.control(String(viewerId), control);
+  });
+  ipcMain.handle('browserStatus', (_e, viewerId: string) => browsers.status(String(viewerId)));
   ipcMain.handle('saveSettings', (e, patch: Partial<Settings>) => {
     const saved = saveSettings(patch);
     for (const window of windows.values()) if (window.webContents !== e.sender) window.webContents.send('settings', saved);
@@ -273,7 +293,8 @@ function registerIpc(): void {
   ipcMain.handle('state', () => lastState);
   ipcMain.handle('platform', () => process.platform);
   ipcMain.handle('homedir', () => app.getPath('home'));
-  const senderWindow = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => BrowserWindow.fromWebContents(e.sender);
+  const senderUi = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => uiWindowOf(e.sender);
+  const senderWindow = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => senderUi(e)?.window ?? null;
   ipcMain.handle('pickFolder', async (e, defaultPath?: string) => {
     const win = senderWindow(e);
     if (!win) return null;
@@ -324,7 +345,7 @@ function registerIpc(): void {
   ipcMain.on('closeWindow', (e) => senderWindow(e)?.close());
   ipcMain.on('newWindow', (e, take?: { groupId?: unknown; tabId?: unknown }) => {
     const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
-    newWindow(senderWindow(e), { groupId: text(take?.groupId), tabId: text(take?.tabId) });
+    newWindow(senderUi(e), { groupId: text(take?.groupId), tabId: text(take?.tabId) });
   });
   ipcMain.handle('daemonOutdated', () => daemon.outdated);
   ipcMain.handle('appInfo', () => ({
@@ -339,10 +360,10 @@ function registerIpc(): void {
   ipcMain.on('restartDaemon', () => daemon.restartDaemon());
   ipcMain.on('diagnose', (_e, event: string, details: Record<string, unknown>) => diagnose('window', String(event), details));
   ipcMain.on('diagnoseError', (_e, event: string, error: { heapMB?: number }) => diagnoseError('window', String(event), error, { heapMB: error?.heapMB }));
-  ipcMain.on('notify', (e, terminalId: string, title: string, body: string) => notify(senderWindow(e), String(terminalId), String(title), String(body)));
+  ipcMain.on('notify', (e, terminalId: string, title: string, body: string) => notify(senderUi(e), String(terminalId), String(title), String(body)));
   ipcMain.on('clearNotification', (_e, terminalId: string) => clearNotification(String(terminalId)));
   ipcMain.on('setBadge', (e, count: number) => {
-    const win = senderWindow(e);
+    const win = senderUi(e);
     if (win) badges.set(win, Number(count) || 0);
     updateBadge();
   });
@@ -380,7 +401,7 @@ if (isCommand(commandArgs)) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    const win = lastFocused();
+    const win = lastFocused()?.window;
     if (win) {
       if (win.isMinimized()) win.restore();
       win.focus();
@@ -400,7 +421,12 @@ if (isCommand(commandArgs)) {
         createWindow(window, from);
       }
       if (windows.size) viewerWindows.update(msg.state);
+      if (windows.size) browsers.update(msg.state);
       resolveFirstState();
+    }
+    if (msg.type === 'browserCommand') {
+      void browsers.command(msg).then((done) => daemon.send({ type: 'browserDone', requestId: msg.requestId, ...(done ?? { missing: true }) }));
+      return;
     }
     if (viewerWindows.received(msg)) return;
     send(msg);
@@ -432,6 +458,7 @@ if (isCommand(commandArgs)) {
     await firstState;
     openWindows();
     if (lastState) viewerWindows.update(lastState);
+    if (lastState) browsers.update(lastState);
     updater.start();
   });
 

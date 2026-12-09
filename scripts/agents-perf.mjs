@@ -93,7 +93,7 @@ await app.evaluate(() => {
 });
 const daemonPid = Number(/daemon (\d+) started/.exec(fs.readFileSync(path.join(home, 'daemon.log'), 'utf8'))[1]);
 const mainPid = app.process().pid;
-const rendererPid = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getOSProcessId());
+const rendererPid = await app.evaluate(({ webContents }) => webContents.getAllWebContents().find((w) => w.getURL().includes('index.html')).getOSProcessId());
 const ticks = (pid) => {
   const fields = fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' ');
   return Number(fields[11]) + Number(fields[12]);
@@ -165,7 +165,7 @@ await phase('Resizing the window: visible agents print their conversation again'
   const sizes = [];
   for (let i = 0; i < 6; i++) {
     const start = Date.now();
-    await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 800), i % 2 ? 1280 : 1100);
+    await app.evaluate(({ BaseWindow }, w) => BaseWindow.getAllWindows()[0].setSize(w, 800), i % 2 ? 1280 : 1100);
     await page.waitForFunction(() => new Promise((r) => requestAnimationFrame(() => r(true))));
     sizes.push(Date.now() - start);
     await sleep(1500);

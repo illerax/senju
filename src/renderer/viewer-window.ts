@@ -17,10 +17,12 @@ import { showMenu } from './menu';
 import { windowChoices } from './window-choices';
 import { applyTheme } from './theme';
 import { ViewerView } from './viewer-view';
+import { BrowserView, scheduleSlots, watchBrowserSlots } from './browser-view';
 
 const viewerId = new URLSearchParams(location.search).get('viewer') ?? '';
 let settings: Settings;
 let home = '';
+let platform = '';
 let zoom = 0;
 let zoomTimer: ReturnType<typeof setTimeout> | null = null;
 /** The state of all windows, for the windows the viewer can move to. */
@@ -51,17 +53,31 @@ function setZoom(next: number): void {
   zoomTimer = setTimeout(() => act({ type: 'zoomTab', terminalId: viewerId, zoom }), 300);
 }
 
+/** A browser tab shown on its own, instead of the viewer. */
+let browser: BrowserView | null = null;
+
 function onState(state: AppState): void {
   shared = state;
   const viewer = state.viewers?.[viewerId];
   if (!viewer) return;
+  if (viewer.url !== undefined) {
+    if (!browser) {
+      browser = new BrowserView(viewerId, { dock: (id) => act({ type: 'dockViewer', viewerId: id }) });
+      view.dispose();
+      document.body.replaceChildren(browser.element);
+      browser.focus();
+    }
+    browser.update(viewer);
+    scheduleSlots();
+    return;
+  }
   if (!zoomTimer) zoom = viewer.zoom ?? 0;
   view.setZoom(settings.zoom + zoom);
   view.update(viewer);
 }
 
 async function main(): Promise<void> {
-  [settings, home] = await Promise.all([senju.settings(), senju.homedir()]);
+  [settings, home, platform] = await Promise.all([senju.settings(), senju.homedir(), senju.platform()]);
   applyTheme(resolveTheme(settings));
   document.body.append(view.element);
   view.attach();
@@ -76,6 +92,14 @@ async function main(): Promise<void> {
     applyTheme(resolveTheme(settings));
     view.setZoom(settings.zoom + zoom);
   });
+  watchBrowserSlots({
+    focused: () => {},
+    // Closing keys pressed in the page.
+    key: (_id, chord) => {
+      if ((chord.ctrl || chord.meta) && chord.code === 'KeyW') senju.closeWindow();
+    },
+  });
+  senju.browserKeys([{ code: 'KeyW', ctrl: platform !== 'darwin', meta: platform === 'darwin', shift: false, alt: false }]);
   window.addEventListener('keydown', (e) => {
     // The usual keys to close a window, as it has no menu.
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'w') {
