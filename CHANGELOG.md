@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.6](https://github.com/illerax/senju/compare/v0.3.5...v0.3.6) (2026-12-09)
+
+
+### Features
+
+* browser tabs that agents can drive ([#67](https://github.com/illerax/senju/issues/67)) ([da60480](https://github.com/illerax/senju/commit/da60480cf8593404c6f6953d4781dcbf8a8f977f))
+
 ## [0.3.5](https://github.com/illerax/senju/compare/v0.3.4...v0.3.5) (2026-12-07)
 
 
