@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.7](https://github.com/illerax/senju/compare/v0.3.6...v0.3.7) (2026-12-11)
+
+
+### Bug Fixes
+
+* keep keyboard shortcuts working after leaving a browser tab with one ([#70](https://github.com/illerax/senju/issues/70)) ([363dab7](https://github.com/illerax/senju/commit/363dab7da3e8393978ac499ad0fcbeeadbda6764))
+* open a new window from the dock's New Window ([#72](https://github.com/illerax/senju/issues/72)) ([014a6d3](https://github.com/illerax/senju/commit/014a6d309f04764dddece2a591d56b6128d0f256))
+
 ## [0.3.6](https://github.com/illerax/senju/compare/v0.3.5...v0.3.6) (2026-12-09)
 
 
