@@ -279,6 +279,7 @@ function registerIpc(): void {
     }
     browsers.setSlots(e.sender, clean);
   });
+  ipcMain.on('takeKeyboard', (e) => browsers.takeKeyboard(e.sender));
   ipcMain.on('browserKeys', (e, keys: KeyChord[]) => browsers.setKeys(e.sender, Array.isArray(keys) ? keys : []));
   ipcMain.on('browserControl', (_e, viewerId: string, control: BrowserControl) => {
     if (control && typeof control === 'object') browsers.control(String(viewerId), control);

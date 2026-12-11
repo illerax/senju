@@ -165,6 +165,29 @@ try {
   const tabs = Object.values((await hello()).viewers).filter((v) => v.url !== undefined);
   report('a new tab from the keyboard loads the address typed', tabs.length === 2 && tabs.some((v) => v.url === `${base}/third`), JSON.stringify(tabs.map((v) => v.url)));
 
+  // The keyboard is in a page and a shortcut switches to a terminal: the window takes the keyboard back.
+  const thirdId = tabs.find((v) => v.url === `${base}/third`)?.id;
+  const focusedIs = () =>
+    app.evaluate(({ webContents }) => {
+      const wc = webContents.getFocusedWebContents();
+      return wc ? (wc.getURL().includes('index.html') ? 'window' : wc.getURL()) : 'none';
+    });
+  await page.evaluate((id) => window.senju.browserControl(id, { op: 'focus' }), thirdId);
+  await sleep(300);
+  const before = await focusedIs();
+  await app.evaluate(({ webContents }, url) => {
+    const wc = webContents.getAllWebContents().find((w) => w.getURL() === url);
+    wc.sendInputEvent({ type: 'keyDown', keyCode: 'Tab', modifiers: ['control'] });
+    wc.sendInputEvent({ type: 'keyUp', keyCode: 'Tab', modifiers: ['control'] });
+  }, `${base}/third`);
+  await sleep(1000);
+  const after = await focusedIs();
+  report('a shortcut from a page to a terminal gives the window the keyboard', before === `${base}/third` && after === 'window', `${before} -> ${after}`);
+  await page.keyboard.press('Control+Shift+Tab');
+  await sleep(1000);
+  const returned = await focusedIs();
+  report('a shortcut back to the page gives it the keyboard', returned === `${base}/third`, returned);
+
   const missing = await browser('click', { ref: 'e999' });
   report('a stale ref says to take a new snapshot', /new snapshot/.test(missing.error ?? ''), missing.error ?? missing.text);
 
