@@ -23,6 +23,7 @@ import { isCommand, run } from '../cli/run';
 import { registerViewerScheme, ViewerWindows } from './viewer-windows';
 import { createUiWindow, uiWindowOf, type UiWindow } from './ui-window';
 import { Browsers, type KeyChord } from './browsers';
+import { addNewWindowAction, NEW_WINDOW_ARG } from './desktop-entry';
 import type { BrowserControl, BrowserSlot } from '../shared/browser';
 
 const daemon = new DaemonClient(
@@ -401,7 +402,9 @@ if (isCommand(commandArgs)) {
 } else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_e, argv) => {
+    // "New Window" of a dock or menu, which starts Senju again.
+    if (argv.includes(NEW_WINDOW_ARG) && windows.size) return newWindow(lastFocused());
     const win = lastFocused()?.window;
     if (win) {
       if (win.isMinimized()) win.restore();
@@ -442,6 +445,7 @@ if (isCommand(commandArgs)) {
       if (details.reason !== 'clean-exit') diagnose('main', 'process gone', { ...details });
     });
     buildMenu();
+    addNewWindowAction(() => newWindow(lastFocused()));
     registerIpc();
     viewerWindows.serve();
     try {
