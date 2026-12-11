@@ -224,6 +224,7 @@ export class TerminalView {
   }
 
   focus(): void {
+    if (!document.hasFocus()) senju.takeKeyboard();
     this.term.focus();
   }
 

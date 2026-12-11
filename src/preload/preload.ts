@@ -52,6 +52,8 @@ const api = {
   },
   // Browser tabs (src/main/browsers.ts).
   browserSlots: (slots: Record<string, BrowserSlot>) => ipcRenderer.send('browserSlots', slots),
+  /** Takes the keyboard from a browser page of the window, which keeps it while the window focuses its own elements. */
+  takeKeyboard: () => ipcRenderer.send('takeKeyboard'),
   browserKeys: (keys: KeyChord[]) => ipcRenderer.send('browserKeys', keys),
   browserControl: (viewerId: string, control: BrowserControl) => ipcRenderer.send('browserControl', viewerId, control),
   browserStatus: (viewerId: string) => ipcRenderer.invoke('browserStatus', viewerId) as Promise<BrowserStatus | null>,

@@ -6,6 +6,7 @@
 import type { MenuItem } from '../shared/menu';
 import type { ViewerState } from '../shared/types';
 import { imageType, MAX_VIEWER_BYTES, viewerFormat, type ViewerContent, type ViewerFormat } from '../shared/viewer';
+import { senju } from './api';
 import { iconButton } from './icons';
 import { parseJson, parseYaml } from './viewer-parse';
 import { hasRendering, notice, renderCode, renderCsv, renderHtml, renderImage, renderMarkdown, renderSource, renderTree, type RenderContext } from './viewer-render';
@@ -124,6 +125,7 @@ export class ViewerView {
   }
 
   focus(): void {
+    if (!document.hasFocus()) senju.takeKeyboard();
     this.body.focus({ preventScroll: true });
   }
 

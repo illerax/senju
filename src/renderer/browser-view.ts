@@ -136,6 +136,7 @@ export class BrowserView {
   }
 
   focusAddress(): void {
+    if (!document.hasFocus()) senju.takeKeyboard();
     this.address.focus();
     this.address.select();
   }

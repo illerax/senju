@@ -102,6 +102,11 @@ export class Browsers {
     this.keys.set(sender, keys);
   }
 
+  /** The window focuses one of its own tabs: a page of it that has the keyboard gives it back. */
+  takeKeyboard(sender: WebContents): void {
+    for (const page of this.pages.values()) if (page.host?.webContents === sender) this.focusWindow(page);
+  }
+
   status(viewerId: string): BrowserStatus | null {
     return this.pages.get(viewerId)?.status ?? null;
   }
@@ -370,6 +375,7 @@ export class Browsers {
 
   private setVisible(page: Page, visible: boolean): void {
     if (page.visible === visible) return;
+    if (!visible) this.focusWindow(page);
     page.visible = visible;
     page.view.setVisible(visible);
   }
@@ -378,6 +384,7 @@ export class Browsers {
   private setTop(page: Page, top: boolean): void {
     const host = this.ui(page);
     if (!host || page.onTop === top) return;
+    if (!top && !page.frozen) this.focusWindow(page);
     page.onTop = top;
     const parent = host.window.contentView;
     parent.removeChildView(page.view);
@@ -426,6 +433,16 @@ export class Browsers {
     page.awakeTimer = setTimeout(() => this.place(page), AWAKE_MS + 100);
   }
 
+  /**
+   * Gives the keyboard back to the window's own page when this page has it: a
+   * page out of view keeps the keyboard otherwise, and every key, the app's
+   * shortcuts too, goes nowhere until the user clicks the window.
+   */
+  private focusWindow(page: Page): void {
+    const host = this.ui(page);
+    if (host && !host.webContents.isDestroyed() && !page.webContents.isDestroyed() && page.webContents.isFocused()) host.webContents.focus();
+  }
+
   // --- keys ---
 
   private onKey(page: Page, e: Electron.Event, input: Electron.Input): void {
@@ -436,6 +453,10 @@ export class Browsers {
     const app = host && this.keys.get(host.webContents)?.some((k) => k.code === chord.code && k.ctrl === chord.ctrl && k.shift === chord.shift && k.alt === chord.alt && k.meta === chord.meta);
     if (host && app) {
       e.preventDefault();
+      // The window handles it and focuses what it shows next: a terminal there
+      // only gets keys once the window's page has the keyboard back. A page
+      // that stays focused is focused again by the window.
+      this.focusWindow(page);
       host.webContents.send('browserKey', page.viewerId, chord);
       return;
     }
@@ -445,6 +466,7 @@ export class Browsers {
     const handled = () => e.preventDefault();
     if (plain && input.code === 'KeyL') {
       handled();
+      this.focusWindow(page);
       host?.webContents.send('browserAddress', page.viewerId);
     } else if (input.code === 'F5' || (mod && !input.alt && input.code === 'KeyR')) {
       handled();
