@@ -121,6 +121,11 @@ Type=Application
 Terminal=false
 Categories=System;TerminalEmulator;
 StartupWMClass=Senju
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec="$BIN" --new-window
 EOF
   refresh_menu
 

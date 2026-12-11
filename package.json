@@ -78,6 +78,17 @@
         "deb"
       ],
       "category": "System;TerminalEmulator",
+      "desktop": {
+        "entry": {
+          "Actions": "new-window;"
+        },
+        "desktopActions": {
+          "new-window": {
+            "Name": "New Window",
+            "Exec": "senju --new-window"
+          }
+        }
+      },
       "icon": "build/icons",
       "maintainer": "Evgeny <13949632+illerax@users.noreply.github.com>"
     },
