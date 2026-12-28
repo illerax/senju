@@ -8,6 +8,7 @@ import { Terminal } from '@xterm/headless';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { withoutAppImagePaths } from '../shared/env';
+import { drawsNothing } from '../shared/redraw';
 import { diagnose } from '../shared/diagnostics';
 import type { Settings } from '../shared/settings';
 
@@ -71,7 +72,7 @@ export class TerminalSession {
   lastActivity = 0;
   /** Characters of output so far, for finding terminals that print the most. */
   outputBytes = 0;
-  /** Time of the last output that was the program's own work, not an echo of input. */
+  /** Time of the last output that was the program's own work, not an echo of input or a redraw that changes nothing. */
   workedAt = 0;
   /** Called on every output counted as work. */
   onWork: (() => void) | null = null;
@@ -126,8 +127,8 @@ export class TerminalSession {
       const now = Date.now();
       this.lastActivity = now;
       this.outputBytes += data.length;
-      // While busy every output counts, so typing ahead does not end the work.
-      if (now - this.inputAt > ECHO_MS || now - this.workedAt < BUSY_MS) {
+      // While busy an echo counts too, so typing ahead does not end the work.
+      if ((now - this.inputAt > ECHO_MS || now - this.workedAt < BUSY_MS) && !drawsNothing(data)) {
         this.workedAt = now;
         this.onWork?.();
       }
