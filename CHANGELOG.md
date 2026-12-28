@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.8](https://github.com/illerax/senju/compare/v0.3.7...v0.3.8) (2026-12-28)
+
+
+### Bug Fixes
+
+* stop repeated notifications from idle agents ([#73](https://github.com/illerax/senju/issues/73)) ([0350c93](https://github.com/illerax/senju/commit/0350c934c86a5a322f93ca154b9e489fdb52240b))
+
 ## [0.3.7](https://github.com/illerax/senju/compare/v0.3.6...v0.3.7) (2026-12-11)
 
 
