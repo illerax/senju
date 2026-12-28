@@ -73,8 +73,13 @@ const dir = path.join(process.env.AGY_TEST_HOME, '.gemini', 'antigravity-cli', '
 fs.mkdirSync(dir, { recursive: true });
 const lock = fs.openSync(path.join(dir, id + '.lock'), 'w');
 console.log('conversation ' + id);
+// A moment after the key, so the output is not its echo: r only places the cursor, w prints.
+const later = { r: '\\x1b[?2026h\\x1b[0m\\x1b[7;3H\\x1b[?25h\\x1b[?2026l', w: 'step' };
 process.stdin.setRawMode(true);
-process.stdin.on('data', (d) => d[0] === 3 && process.exit(0));
+process.stdin.on('data', (d) => {
+  if (d[0] === 3) process.exit(0);
+  if (later[d]) setTimeout(() => process.stdout.write(later[d]), 600);
+});
 `,
   { mode: 0o755 },
 );
@@ -366,6 +371,12 @@ if (process.platform === 'linux') {
   c.send({ type: 'input', terminalId: termA, data: `AGY_TEST_HOME='${home}' ${bin}/agy --model gemini-pro\r` });
   const conversation = await waitFor(() => /conversation ([0-9a-f-]{36})/.exec(c.output[termA] ?? '')?.[1]);
   check(await waitFor(() => term(termA)?.job?.recipe === 'antigravity' && term(termA).job.sessionId === conversation), 'Antigravity CLI is tracked with the conversation it keeps open');
+  await waitFor(() => term(termA).busy === false);
+  c.send({ type: 'input', terminalId: termA, data: 'r' });
+  const redrawn = await waitFor(() => c.output[termA].includes('\x1b[7;3H'));
+  check(redrawn && !(await waitFor(() => term(termA).busy, 1000)), 'an idle agent that only places the cursor keeps waiting');
+  c.send({ type: 'input', terminalId: termA, data: 'w' });
+  check(await waitFor(() => term(termA).busy), 'an agent that prints is working');
   c.send({ type: 'action', action: { type: 'deleteGroup', groupId: agyGroup().id } });
   await waitFor(() => !agyGroup());
 }
