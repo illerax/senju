@@ -540,6 +540,38 @@ for (let i = 0, until = Date.now() + 6000; Date.now() < until; i++) {
 }
 await sleep(2500);
 report('restored command survives mouse reports during a daemon restart', tailRunning(await state()));
+
+// A window opened on a running full-screen program (Codex, say) must report
+// the wheel in the encoding the program asked for, or its history cannot be scrolled.
+const wheelLog = path.join(home, 'wheel.log');
+const wheelProgram = path.join(home, 'wheel.cjs');
+fs.writeFileSync(
+  wheelProgram,
+  `process.stdin.setRawMode(true);
+process.stdin.on('data', (d) => require('fs').appendFileSync(${JSON.stringify(wheelLog)}, d));
+process.stdout.write('\\x1b[?1049h\\x1b[?1000h\\x1b[?1002h\\x1b[?1003h\\x1b[?1006hfull-screen program');
+`,
+);
+const wheelReported = async () => {
+  fs.writeFileSync(wheelLog, '');
+  const box = await page.locator('.pane.focused .xterm').boundingBox();
+  await page.mouse.move(box.x + 100, box.y + 100);
+  await page.mouse.wheel(0, -200);
+  await sleep(500);
+  return /\x1b\[<64;\d+;\d+M/.test(fs.readFileSync(wheelLog, 'latin1'));
+};
+await page.locator('.pane.focused .xterm').click();
+await page.keyboard.press('Control+Shift+T');
+await sleep(800);
+await page.keyboard.type(`node '${wheelProgram}'\n`);
+await sleep(1500);
+report('the wheel reaches a full-screen program', await wheelReported());
+await quit(app);
+app = await launch();
+page = await app.firstWindow();
+await page.waitForSelector('.pane.focused .xterm');
+await sleep(1500);
+report('the wheel reaches it after the window is reopened', await wheelReported());
 await stopAll(app, page);
 fs.rmSync(home, { recursive: true, force: true });
 console.log(`screenshots in ${out}`);

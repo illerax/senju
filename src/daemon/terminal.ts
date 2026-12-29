@@ -9,6 +9,7 @@ import { SerializeAddon } from '@xterm/addon-serialize';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { withoutAppImagePaths } from '../shared/env';
 import { drawsNothing } from '../shared/redraw';
+import { trackMouseEncoding } from './mouse-encoding';
 import { diagnose } from '../shared/diagnostics';
 import type { Settings } from '../shared/settings';
 
@@ -67,6 +68,7 @@ export class TerminalSession {
   readonly pty: pty.IPty;
   private readonly term: Terminal;
   private readonly serializer = new SerializeAddon();
+  private readonly mouseEncoding: () => string;
   private readonly listeners = new Set<(data: string) => void>();
   /** Time of the last output, used to tell apart agents sharing a directory. */
   lastActivity = 0;
@@ -89,6 +91,7 @@ export class TerminalSession {
     this.id = opts.id;
     this.term = new Terminal({ cols: opts.cols, rows: opts.rows, scrollback: opts.settings.scrollback, allowProposedApi: true });
     this.term.loadAddon(this.serializer);
+    this.mouseEncoding = trackMouseEncoding(this.term);
     const unicode = new Unicode11Addon();
     this.term.loadAddon(unicode);
     this.term.unicode.activeVersion = '11';
@@ -182,7 +185,7 @@ export class TerminalSession {
     this.listeners.add(listener);
     this.term.write('', () => {
       const started = performance.now();
-      const snapshot = this.serializer.serialize();
+      const snapshot = this.serializer.serialize() + this.mouseEncoding();
       const ms = performance.now() - started;
       if (ms >= SLOW_SERIALIZE_MS) diagnose('daemon', 'slow snapshot', { terminal: this.id, ms: Math.round(ms), kb: Math.round(snapshot.length / 1024) });
       onSnapshot(snapshot);
